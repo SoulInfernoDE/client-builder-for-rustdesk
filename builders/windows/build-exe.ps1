@@ -14,8 +14,9 @@
 #   RDCB_TAG       RustDesk git tag (default: latest release)
 #   RDCB_WORK      work and cache directory (default: C:\rdcb)
 #   RDCB_OUT       output directory (default: $RDCB_WORK\out)
-#   RDCB_BIN       path to rdcb.exe (default: rdcb.exe in PATH, else built
-#                  from the builder repository with cargo)
+#   RDCB_BIN       path to rdcb.exe (default: rdcb.exe in PATH or in
+#                  $RDCB_WORK\tools\bin, else built from the builder
+#                  repository with cargo)
 #   RDCB_REPO      RustDesk git URL (default: upstream on GitHub)
 #   RDCB_BUILDER_REPO  git URL of this builder, used to build rdcb.exe when
 #                  RDCB_BIN is not set and rdcb.exe is not in PATH
@@ -121,6 +122,9 @@ $Rdcb = Env 'RDCB_BIN' ''
 if (-not $Rdcb) {
   $cmd = Get-Command rdcb.exe -ErrorAction SilentlyContinue
   if ($cmd) { $Rdcb = $cmd.Source }
+}
+if (-not $Rdcb -and (Test-Path (Join-Path $Work 'tools\bin\rdcb.exe'))) {
+  $Rdcb = Join-Path $Work 'tools\bin\rdcb.exe'
 }
 if (-not $Rdcb) {
   # Build the CLI from the builder repository with a current toolchain.

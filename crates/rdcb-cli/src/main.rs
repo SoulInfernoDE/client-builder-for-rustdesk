@@ -86,6 +86,7 @@ fn cli(tr: Tr) -> Command {
                 .arg(Arg::new("remote-dir").long("remote-dir").value_name("DIR").help(tr.t("cli.arg.remote_dir")))
                 .arg(Arg::new("tag").long("tag").value_name("TAG").help(tr.t("cli.arg.tag")))
                 .arg(Arg::new("rdcb-bin").long("rdcb-bin").value_name("PATH").help(tr.t("cli.arg.rdcb_bin")))
+                .arg(Arg::new("upload-rdcb").long("upload-rdcb").value_name("FILE").help(tr.t("cli.arg.upload_rdcb")))
                 .arg(Arg::new("out-dir").long("out-dir").short('o').value_name("DIR").default_value("dist").help(tr.t("cli.arg.out_dir"))),
         )
         .subcommand(
@@ -321,7 +322,7 @@ fn cmd_build(tr: Tr, a: &ArgMatches) -> Res {
         signing_key: s("key-file").map(std::fs::read_to_string).transpose()?.map(|k| k.trim().to_owned()),
         rustdesk_tag: s("tag"),
         rdcb_bin: s("rdcb-bin"),
-        local_rdcb: std::env::current_exe().ok(),
+        local_rdcb: s("upload-rdcb").map(PathBuf::from).or_else(|| std::env::current_exe().ok()),
         output_dir: PathBuf::from(s("out-dir").expect("has default")),
     };
     if let Some(k) = &req.signing_key {

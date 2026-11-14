@@ -153,5 +153,6 @@
   "cli.arg.target": "Zielplattform; wählt das Build-Rezept",
   "ui.out.build.target": "Zielplattform",
   "ui.out.build.target_linux": "Linux (.deb, x86_64)",
-  "ui.out.build.target_windows": "Windows (Installer-.exe, x64)"
+  "ui.out.build.target_windows": "Windows (Installer-.exe, x64)",
+  "cli.arg.upload_rdcb": "Lokale rdcb-Binary, die auf den Build-Host hochgeladen wird (muss zu dessen System passen); Standard: dieses Programm"
 }

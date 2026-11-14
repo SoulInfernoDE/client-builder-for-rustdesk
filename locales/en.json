@@ -153,5 +153,6 @@
   "cli.arg.target": "Target platform; selects the build recipe",
   "ui.out.build.target": "Target platform",
   "ui.out.build.target_linux": "Linux (.deb, x86_64)",
-  "ui.out.build.target_windows": "Windows (installer .exe, x64)"
+  "ui.out.build.target_windows": "Windows (installer .exe, x64)",
+  "cli.arg.upload_rdcb": "Local rdcb binary to upload to the build host (must match its system); default: this program"
 }

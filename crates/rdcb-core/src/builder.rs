@@ -281,9 +281,21 @@ impl RemoteShell {
         }
     }
 
-    /// True when a CLI built for this machine can run on the build host.
-    fn runs_local_binaries(self) -> bool {
-        (self == RemoteShell::PowerShell) == cfg!(windows)
+    /// True when `binary` is an executable for this kind of build host,
+    /// judged by its file header (PE for Windows; ELF or Mach-O otherwise).
+    fn can_run(self, binary: &Path) -> bool {
+        let mut head = [0u8; 4];
+        let ok = std::fs::File::open(binary)
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+            .is_ok();
+        let pe = ok && head[..2] == *b"MZ";
+        let elf = ok && head == *b"\x7fELF";
+        let macho = ok
+            && matches!(u32::from_be_bytes(head), 0xfeed_facf | 0xcffa_edfe | 0xcafe_babe);
+        match self {
+            RemoteShell::PowerShell => pe,
+            RemoteShell::Posix => elf || macho,
+        }
     }
 
     fn quote(self, s: &str) -> String {
@@ -388,12 +400,14 @@ fn run_ssh(
     if let Some(k) = &req.signing_key {
         write_private_file(&local_job.join("builder.key"), k)?;
     }
-    // Ship our own rdcb unless the user named one on the build host; only
-    // possible when the build host runs the same OS as this machine.
-    let rdcb_name = if cfg!(windows) { "rdcb.exe" } else { "rdcb" };
+    // Ship a local rdcb unless the user named one on the build host; only
+    // when the binary is built for the build host's system.
+    let rdcb_name = match shell {
+        RemoteShell::PowerShell => "rdcb.exe",
+        RemoteShell::Posix => "rdcb",
+    };
     let upload_rdcb = req.rdcb_bin.is_none()
-        && shell.runs_local_binaries()
-        && req.local_rdcb.as_ref().is_some_and(|p| p.is_file());
+        && req.local_rdcb.as_ref().is_some_and(|p| p.is_file() && shell.can_run(p));
     if upload_rdcb {
         let src = req.local_rdcb.as_ref().expect("checked");
         std::fs::copy(src, local_job.join(rdcb_name))?;
@@ -494,6 +508,22 @@ mod tests {
         assert_eq!(remote_file_name(r"C:/rdcb/jobs/1/out\acme_1.5.3_x86_64-install.exe"), Some("acme_1.5.3_x86_64-install.exe"));
         assert_eq!(remote_file_name("/opt/x/a.deb"), Some("a.deb"));
         assert_eq!(remote_file_name("/opt/x/"), None);
+    }
+
+    #[test]
+    fn binary_detection() {
+        let dir = std::env::temp_dir().join(format!("rdcb-bin-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pe = dir.join("a.exe");
+        std::fs::write(&pe, b"MZ\x90\x00rest").unwrap();
+        let elf = dir.join("a");
+        std::fs::write(&elf, b"\x7fELF\x02rest").unwrap();
+        assert!(RemoteShell::PowerShell.can_run(&pe));
+        assert!(!RemoteShell::Posix.can_run(&pe));
+        assert!(RemoteShell::Posix.can_run(&elf));
+        assert!(!RemoteShell::PowerShell.can_run(&elf));
+        assert!(!RemoteShell::Posix.can_run(&dir.join("missing")));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
