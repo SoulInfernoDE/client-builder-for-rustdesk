@@ -1,0 +1,43 @@
+Client Builder for RustDesk-based Apps
+Copyright (C) 2026 SoulInfernoDE
+Licensed under the GNU Affero General Public License v3.0 only (see LICENSE).
+
+This repository contains no RustDesk source code. The builder downloads
+RustDesk (https://github.com/rustdesk/rustdesk, AGPL-3.0-only, Copyright
+Purslane Tech Pte. Ltd. and contributors) at build time and applies text
+replacements to it.
+
+The following RustDesk facts appear in this repository only as patch anchors
+and protocol constants: the public signing key that RustDesk uses to verify
+custom.txt, the public key and host name of the RustDesk public server, short
+source lines that are searched for, and protobuf field numbers of the
+rendezvous protocol, which the probe implements independently.
+
+Clients built with this tool are modified versions of RustDesk and are
+licensed under the AGPL-3.0-only. Whoever distributes such a client must
+provide its complete corresponding source, keep the copyright notices and
+state the modification; the builder writes a source archive next to every
+package for this purpose.
+
+Not affiliated with, endorsed or sponsored by RustDesk or Purslane Tech Pte.
+Ltd. "RustDesk" is used only to describe compatibility and may be a trademark
+of its owner.
+
+Deutsch
+
+Dieses Repository enthält keinen RustDesk-Quellcode. Der Builder lädt RustDesk
+(AGPL-3.0-only, Copyright Purslane Tech Pte. Ltd. und Mitwirkende) erst beim
+Bauen herunter und nimmt Textersetzungen daran vor. RustDesk-Fakten wie der
+öffentliche Prüfschlüssel für custom.txt, Schlüssel und Hostname des
+öffentlichen RustDesk-Servers, gesuchte Quellcode-Zeilen und
+Protobuf-Feldnummern stehen hier nur als Patch-Anker und Protokollkonstanten.
+
+Mit diesem Werkzeug gebaute Clients sind geänderte Fassungen von RustDesk und
+stehen unter der AGPL-3.0-only. Wer einen solchen Client weitergibt, muss den
+vollständigen Quellcode bereitstellen, die Copyright-Vermerke erhalten und die
+Änderung kenntlich machen; dafür legt der Builder neben jedes Paket ein
+Quelltext-Archiv.
+
+Steht in keiner Verbindung zu RustDesk oder Purslane Tech Pte. Ltd. und wird
+von dort weder unterstützt noch gesponsert. „RustDesk“ beschreibt nur die
+Kompatibilität und ist möglicherweise eine Marke seines Inhabers.

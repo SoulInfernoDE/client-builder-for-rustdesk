@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 SoulInfernoDE
+# CI build backend: builds a custom RustDesk client on a GitHub Actions or
+# Forgejo Actions runner with the same recipe as local/SSH builds.
+#
+# Use: copy this file to .github/workflows/ (or .forgejo/workflows/) of a
+# fork of this repository, commit your profile as profiles/<name>.json and
+# store the private builder key as the secret RDCB_SIGNING_KEY (optional).
+# Then start the workflow manually. The runner needs Ubuntu 22.04/24.04 with
+# sudo and ~40 GB free disk space.
+name: Build custom RustDesk client
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Profile file in the repository"
+        required: true
+        default: "profiles/client.json"
+      rustdesk_tag:
+        description: "RustDesk version (empty: latest release)"
+        required: false
+        default: ""
+
+jobs:
+  linux-deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build rdcb
+        run: |
+          cargo build --release -p rdcb-cli
+          sudo install -m 755 target/release/rdcb /usr/local/bin/rdcb
+
+      - name: Build client
+        env:
+          RDCB_SIGNING_KEY: ${{ secrets.RDCB_SIGNING_KEY }}
+          RDCB_TAG: ${{ inputs.rustdesk_tag }}
+          RDCB_PROFILE: ${{ inputs.profile }}
+        run: |
+          if [ -n "$RDCB_SIGNING_KEY" ]; then
+            umask 077
+            printf '%s\n' "$RDCB_SIGNING_KEY" > "$RUNNER_TEMP/builder.key"
+            export RDCB_KEYFILE="$RUNNER_TEMP/builder.key"
+          fi
+          sudo -E env "PATH=$PATH" \
+            RDCB_WORK=/opt/rdcb RDCB_OUT="$PWD/dist" \
+            bash builders/linux/build-deb.sh
+          rm -f "$RUNNER_TEMP/builder.key"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-custom-client
+          path: dist/*.deb

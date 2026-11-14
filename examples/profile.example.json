@@ -1,0 +1,14 @@
+{
+  "app-name": "AcmeDesk",
+  "host": "rd.example.org",
+  "key": "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=",
+  "api": "https://rd.example.org",
+  "relay": "",
+  "default-settings": {
+    "theme": "dark"
+  },
+  "override-settings": {
+    "enable-lan-discovery": "Y"
+  },
+  "hard-settings": {}
+}

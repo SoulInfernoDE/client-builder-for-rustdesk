@@ -1,0 +1,17 @@
+[package]
+name = "rdcb-cli"
+description = "Command line interface of Client Builder for RustDesk-based Apps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rdcb"
+path = "src/main.rs"
+
+[dependencies]
+rdcb-core = { path = "../rdcb-core" }
+clap = { version = "4", features = ["string"] }
+serde.workspace = true
+serde_json.workspace = true

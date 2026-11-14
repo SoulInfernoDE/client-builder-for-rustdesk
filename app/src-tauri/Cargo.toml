@@ -1,0 +1,22 @@
+[package]
+name = "rdcb-app"
+description = "Desktop app of Client Builder for RustDesk-based Apps"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rdcb-core = { path = "../../crates/rdcb-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

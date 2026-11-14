@@ -1,0 +1,144 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 SoulInfernoDE -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Client Builder for RustDesk-based Apps</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Client Builder for RustDesk-based Apps</h1>
+  <label class="lang"><span data-i18n="ui.language"></span>
+    <select id="lang"></select>
+  </label>
+</header>
+
+<nav>
+  <button class="tab active" data-tab="server" data-i18n="ui.tab.server"></button>
+  <button class="tab" data-tab="client" data-i18n="ui.tab.client"></button>
+  <button class="tab" data-tab="output" data-i18n="ui.tab.output"></button>
+</nav>
+
+<main>
+  <!-- Server: discovery and probing -->
+  <section id="tab-server" class="panel active">
+    <h2 data-i18n="ui.discover.title"></h2>
+    <p class="hint" data-i18n="ui.discover.hint"></p>
+    <div class="row">
+      <label class="grow"><span data-i18n="ui.discover.networks"></span>
+        <input id="networks" type="text" spellcheck="false">
+      </label>
+      <button id="btn-discover" class="primary" data-i18n="ui.discover.start"></button>
+    </div>
+    <progress id="scan-progress" value="0" max="1" hidden></progress>
+    <p id="scan-status" class="status"></p>
+    <table id="servers" hidden>
+      <thead><tr>
+        <th data-i18n="ui.col.host"></th>
+        <th data-i18n="ui.col.relay"></th>
+        <th data-i18n="ui.col.websocket"></th>
+        <th data-i18n="ui.col.api"></th>
+        <th data-i18n="ui.col.announced"></th>
+        <th></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <h2 data-i18n="ui.probe.title"></h2>
+    <div class="row">
+      <label class="grow"><span data-i18n="ui.field.host"></span>
+        <input id="probe-host" type="text" spellcheck="false" placeholder="rd.example.org">
+      </label>
+      <label class="grow"><span data-i18n="ui.field.key"></span>
+        <input id="probe-key" type="text" spellcheck="false">
+      </label>
+      <button id="btn-probe" data-i18n="ui.probe.start"></button>
+    </div>
+    <p class="hint" data-i18n="msg.key_check_logged"></p>
+    <ul id="probe-result" class="report"></ul>
+  </section>
+
+  <!-- Client profile -->
+  <section id="tab-client" class="panel">
+    <div class="row end">
+      <button id="btn-load-profile" data-i18n="ui.profile.load"></button>
+      <button id="btn-save-profile" data-i18n="ui.profile.save"></button>
+    </div>
+    <div class="grid">
+      <label><span data-i18n="ui.field.app_name"></span><input id="p-app-name" type="text"></label>
+      <label><span data-i18n="ui.field.host"></span><input id="p-host" type="text" spellcheck="false" placeholder="rd.example.org"></label>
+      <label><span data-i18n="ui.field.key"></span><input id="p-key" type="text" spellcheck="false"></label>
+      <label><span data-i18n="ui.field.api"></span><input id="p-api" type="text" spellcheck="false" placeholder="https://rd.example.org"></label>
+      <label><span data-i18n="ui.field.relay"></span><input id="p-relay" type="text" spellcheck="false"></label>
+      <label><span data-i18n="ui.field.company"></span><input id="p-company" type="text"></label>
+      <label><span data-i18n="ui.field.homepage"></span><input id="p-homepage" type="text" spellcheck="false" placeholder="https://example.org"></label>
+      <label><span data-i18n="ui.field.source_url"></span><input id="p-source-url" type="text" spellcheck="false" placeholder="https://example.org/source"></label>
+    </div>
+    <p class="hint" data-i18n="ui.app_name.hint"></p>
+    <p class="hint" data-i18n="ui.settings.hint"></p>
+    <div class="grid three">
+      <label><span data-i18n="ui.field.default_settings"></span><textarea id="p-default" rows="8" spellcheck="false"></textarea></label>
+      <label><span data-i18n="ui.field.override_settings"></span><textarea id="p-override" rows="8" spellcheck="false"></textarea></label>
+      <label><span data-i18n="ui.field.hard_settings"></span><textarea id="p-hard" rows="8" spellcheck="false"></textarea></label>
+    </div>
+    <p id="profile-status" class="status"></p>
+  </section>
+
+  <!-- Outputs -->
+  <section id="tab-output" class="panel">
+    <h2 data-i18n="ui.out.config.title"></h2>
+    <p class="hint" data-i18n="ui.out.config.hint"></p>
+    <button id="btn-config" data-i18n="ui.out.config.make"></button>
+    <label><span data-i18n="ui.out.config.string"></span><textarea id="config-string" rows="2" readonly></textarea></label>
+    <label><span data-i18n="ui.out.config.exe"></span><textarea id="config-exe" rows="2" readonly></textarea></label>
+
+    <h2 data-i18n="ui.out.key.title"></h2>
+    <p class="hint" data-i18n="ui.out.key.hint"></p>
+    <div class="row">
+      <button id="btn-key-new" data-i18n="ui.out.key.generate"></button>
+      <button id="btn-key-load" data-i18n="ui.out.key.load"></button>
+      <button id="btn-key-save" data-i18n="ui.out.key.save"></button>
+    </div>
+    <p><span data-i18n="ui.out.key.public"></span> <code id="key-public">—</code></p>
+    <div class="row">
+      <button id="btn-custom-txt" data-i18n="ui.out.custom.save"></button>
+    </div>
+
+    <h2 data-i18n="ui.out.build.title"></h2>
+    <p class="hint" data-i18n="ui.out.build.hint"></p>
+    <div class="grid">
+      <label><span data-i18n="ui.out.build.backend"></span>
+        <select id="b-backend">
+          <option value="local" data-i18n="ui.out.build.local"></option>
+          <option value="ssh" data-i18n="ui.out.build.ssh"></option>
+        </select>
+      </label>
+      <label><span data-i18n="ui.out.build.target"></span>
+        <select id="b-target">
+          <option value="linux" data-i18n="ui.out.build.target_linux"></option>
+          <option value="windows" data-i18n="ui.out.build.target_windows"></option>
+        </select>
+      </label>
+      <label><span data-i18n="ui.out.build.tag"></span><input id="b-tag" type="text" spellcheck="false"></label>
+      <label class="ssh-only"><span data-i18n="ui.out.build.dest"></span><input id="b-dest" type="text" spellcheck="false" placeholder="root@builder"></label>
+      <label class="ssh-only"><span data-i18n="ui.out.build.port"></span><input id="b-port" type="number" min="1" max="65535"></label>
+      <label class="ssh-only"><span data-i18n="ui.out.build.identity"></span><input id="b-identity" type="text" spellcheck="false"></label>
+      <label class="ssh-only"><span data-i18n="ui.out.build.remote_dir"></span><input id="b-remote-dir" type="text" spellcheck="false" value="/opt/rdcb"></label>
+      <label><span data-i18n="ui.out.build.rdcb_bin"></span><input id="b-rdcb-bin" type="text" spellcheck="false"></label>
+      <label><span data-i18n="ui.out.build.out_dir"></span>
+        <span class="row tight"><input id="b-out" type="text" spellcheck="false" class="grow"><button id="btn-out-dir" data-i18n="ui.choose"></button></span>
+      </label>
+    </div>
+    <button id="btn-build" class="primary" data-i18n="ui.out.build.start"></button>
+    <p id="build-step" class="status"></p>
+    <pre id="build-log"></pre>
+    <ul id="build-artifacts"></ul>
+  </section>
+</main>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 SoulInfernoDE
+# Builds a customised RustDesk for Windows (x64, Flutter UI): the
+# self-extracting installer exe that upstream calls "rustdesk-<v>-install.exe".
+#
+# Mirrors the upstream CI job "build-for-windows-flutter" and the bridge job
+# (.github/workflows/flutter-build.yml, bridge.yml); tool versions are read
+# from the workflows of the checked-out RustDesk tag.
+#
+# Runs in an elevated PowerShell (5.1 or 7) on Windows 10/11 x64. Missing
+# tools are installed with winget. Environment:
+#   RDCB_PROFILE   profile JSON (required)
+#   RDCB_KEYFILE   private builder signing key (optional)
+#   RDCB_TAG       RustDesk git tag (default: latest release)
+#   RDCB_WORK      work and cache directory (default: C:\rdcb)
+#   RDCB_OUT       output directory (default: $RDCB_WORK\out)
+#   RDCB_BIN       path to rdcb.exe (default: rdcb.exe in PATH, else built
+#                  from the builder repository with cargo)
+#   RDCB_REPO      RustDesk git URL (default: upstream on GitHub)
+#   RDCB_BUILDER_REPO  git URL of this builder, used to build rdcb.exe when
+#                  RDCB_BIN is not set and rdcb.exe is not in PATH
+#   RDCB_PREREQS_ONLY=1  only install the tools, then stop
+#
+# Progress lines start with "RDCB-STEP <name>" like the Linux recipe.
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+function Step($name) { Write-Output "RDCB-STEP $name" }
+function Env($name, $default) {
+  $v = [Environment]::GetEnvironmentVariable($name)
+  if ([string]::IsNullOrWhiteSpace($v)) { return $default } else { return $v }
+}
+# Run a native command and fail on a non-zero exit code.
+function Run {
+  param([Parameter(Mandatory)][string]$File, [Parameter(ValueFromRemainingArguments)]$Rest)
+  & $File @Rest
+  if ($LASTEXITCODE -ne 0) { throw "$File $($Rest -join ' ') failed with exit code $LASTEXITCODE" }
+}
+function Refresh-Path {
+  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+              [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
+              "$env:USERPROFILE\.cargo\bin"
+}
+
+$Work = Env 'RDCB_WORK' 'C:\rdcb'
+$Out = Env 'RDCB_OUT' (Join-Path $Work 'out')
+$Repo = Env 'RDCB_REPO' 'https://github.com/rustdesk/rustdesk.git'
+# Git URL of this builder; passed in by rdcb (from its Cargo metadata).
+$BuilderRepo = Env 'RDCB_BUILDER_REPO' ''
+New-Item -ItemType Directory -Force -Path $Work, $Out | Out-Null
+
+# ---------------------------------------------------------------- packages
+Step 'packages'
+function Winget-Install($id, [string[]]$extra) {
+  $listed = winget list --id $id --exact --accept-source-agreements --disable-interactivity 2>$null | Out-String
+  if ($listed -match [regex]::Escape($id)) { Write-Output "$id already installed"; return }
+  $wargs = @('install', '--id', $id, '--exact', '--silent', '--accept-package-agreements',
+             '--accept-source-agreements', '--disable-interactivity') + $extra
+  & winget @wargs
+  # 0 = ok, -1978335189 = already installed / no upgrade
+  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335189) { throw "winget $id failed: $LASTEXITCODE" }
+}
+Winget-Install 'Git.Git' @()
+Winget-Install 'Python.Python.3.12' @('--scope', 'machine')
+Winget-Install 'Rustlang.Rustup' @()
+Winget-Install 'LLVM.LLVM' @('--version', '15.0.6')
+Winget-Install 'Microsoft.VisualStudio.2022.BuildTools' @('--override',
+  '--wait --quiet --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.ATL --includeRecommended')
+Refresh-Path
+# Paths in the RustDesk tree and the Flutter cache exceed MAX_PATH.
+New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
+Run git config --global core.longpaths true
+$env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+if ((Env 'RDCB_PREREQS_ONLY' '') -eq '1') { Step 'done'; exit 0 }
+
+# ---------------------------------------------------------------- source
+if (-not (Env 'RDCB_PROFILE' '')) { throw 'RDCB_PROFILE is required' }
+$ProfilePath = (Resolve-Path $env:RDCB_PROFILE).Path
+$KeyFile = Env 'RDCB_KEYFILE' ''
+if ($KeyFile) { $KeyFile = (Resolve-Path $KeyFile).Path }
+
+Step 'source'
+$Tag = Env 'RDCB_TAG' ''
+if (-not $Tag) {
+  $Tag = (Invoke-RestMethod 'https://api.github.com/repos/rustdesk/rustdesk/releases/latest').tag_name
+}
+Write-Output "RustDesk version: $Tag"
+$Src = Join-Path $Work "src-$Tag"
+if (-not (Test-Path (Join-Path $Src '.git'))) {
+  Run git clone --depth 1 --branch $Tag --recurse-submodules --shallow-submodules $Repo $Src
+} else {
+  Run git -C $Src reset -q --hard
+  Run git -C $Src submodule foreach --recursive -q git reset -q --hard
+}
+Set-Location $Src
+
+function Wf-Env($file, $name) {
+  $m = Select-String -Path ".github/workflows/$file" -Pattern "^  ${name}: *`"?([^`" #]+)" | Select-Object -First 1
+  if (-not $m) { throw "cannot read $name from $file" }
+  return $m.Matches[0].Groups[1].Value
+}
+$RustVersion = Wf-Env 'flutter-build.yml' 'SCITER_RUST_VERSION'
+$FlutterVersion = Wf-Env 'flutter-build.yml' 'FLUTTER_VERSION'
+$VcpkgCommit = Wf-Env 'flutter-build.yml' 'VCPKG_COMMIT_ID'
+$FrbVersion = Wf-Env 'bridge.yml' 'FLUTTER_RUST_BRIDGE_VERSION'
+$ExpandVersion = Wf-Env 'bridge.yml' 'CARGO_EXPAND_VERSION'
+$BridgeFlutter = (Select-String -Path '.github/workflows/bridge.yml' -Pattern 'flutter-version: *"([0-9.]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+"RUST=$RustVersion FLUTTER=$FlutterVersion BRIDGE_FLUTTER=$BridgeFlutter VCPKG=$VcpkgCommit FRB=$FrbVersion"
+
+# ---------------------------------------------------------------- rust
+Step 'rust'
+Run rustup toolchain install $RustVersion --profile minimal -c rustfmt --target x86_64-pc-windows-msvc
+$env:RUSTUP_TOOLCHAIN = $RustVersion
+
+# ---------------------------------------------------------------- rdcb
+$Rdcb = Env 'RDCB_BIN' ''
+if (-not $Rdcb) {
+  $cmd = Get-Command rdcb.exe -ErrorAction SilentlyContinue
+  if ($cmd) { $Rdcb = $cmd.Source }
+}
+if (-not $Rdcb) {
+  # Build the CLI from the builder repository with a current toolchain.
+  if (-not $BuilderRepo) { throw 'rdcb.exe not found: set RDCB_BIN or RDCB_BUILDER_REPO' }
+  Run rustup toolchain install stable --profile minimal
+  Run cargo +stable install --locked --git $BuilderRepo rdcb-cli --root (Join-Path $Work 'tools')
+  $Rdcb = Join-Path $Work 'tools\bin\rdcb.exe'
+}
+
+# ---------------------------------------------------------------- vcpkg
+Step 'vcpkg'
+$env:VCPKG_ROOT = Join-Path $Work 'vcpkg'
+if (-not (Test-Path (Join-Path $env:VCPKG_ROOT '.git'))) {
+  Run git clone -q https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+}
+if ((git -C $env:VCPKG_ROOT rev-parse HEAD) -ne $VcpkgCommit) {
+  Run git -C $env:VCPKG_ROOT fetch -q origin
+  Run git -C $env:VCPKG_ROOT checkout -q $VcpkgCommit
+  Run (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
+}
+$env:VCPKG_DEFAULT_HOST_TRIPLET = 'x64-windows-static'
+Run (Join-Path $env:VCPKG_ROOT 'vcpkg.exe') install --triplet x64-windows-static "--x-install-root=$env:VCPKG_ROOT\installed"
+
+# ---------------------------------------------------------------- patch
+Step 'patch'
+$patchArgs = @('patch', '--profile', $ProfilePath, '--source', $Src)
+if ($KeyFile) { $patchArgs += @('--key-file', $KeyFile) }
+Run $Rdcb @patchArgs
+
+# ---------------------------------------------------------------- flutter
+function Install-Flutter($version) {
+  $dir = Join-Path $Work "flutter-$version"
+  if (-not (Test-Path (Join-Path $dir 'bin\flutter.bat'))) {
+    $zip = Join-Path $Work "flutter-$version.zip"
+    Invoke-WebRequest "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_$version-stable.zip" -OutFile $zip
+    $tmp = "$dir.tmp"
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    Expand-Archive $zip -DestinationPath $tmp
+    Move-Item (Join-Path $tmp 'flutter') $dir
+    Remove-Item -Recurse -Force $tmp, $zip
+    Run git config --global --add safe.directory ($dir -replace '\\', '/')
+    & (Join-Path $dir 'bin\flutter.bat') --disable-analytics | Out-Null
+  }
+  return $dir
+}
+
+Step 'bridge'
+$FlutterBridge = Install-Flutter $BridgeFlutter
+$installed = cargo install --list | Out-String
+if ($installed -notmatch "cargo-expand v$([regex]::Escape($ExpandVersion)):") {
+  Run cargo install cargo-expand --version $ExpandVersion --locked
+}
+if ($installed -notmatch "flutter_rust_bridge_codegen v$([regex]::Escape($FrbVersion)):") {
+  Run cargo install flutter_rust_bridge_codegen --version $FrbVersion --features uuid --locked
+}
+if ($BridgeFlutter -eq '3.22.3') {
+  (Get-Content flutter/pubspec.yaml) -replace 'extended_text: 14.0.0', 'extended_text: 13.0.0' | Set-Content flutter/pubspec.yaml
+}
+$savedPath = $env:Path
+$env:Path = "$FlutterBridge\bin;$env:Path"
+Push-Location flutter; Run flutter.bat pub get; Pop-Location
+Run flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+Copy-Item ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h -Force
+$env:Path = $savedPath
+Run git checkout -q -- flutter/pubspec.yaml
+if (Test-Path flutter/pubspec.lock) { git checkout -q -- flutter/pubspec.lock 2>$null }
+
+Step 'flutter'
+$Flutter = Install-Flutter $FlutterVersion
+$env:Path = "$Flutter\bin;$env:Path"
+Run flutter.bat precache --windows
+# Upstream replaces the engine with its own build (window and texture fixes).
+$engineZip = Join-Path $Work 'windows-x64-release.zip'
+$engineDir = Join-Path $Flutter 'bin\cache\artifacts\engine\windows-x64-release'
+$engineStamp = Join-Path $engineDir '.rdcb-engine'
+if (-not (Test-Path $engineStamp)) {
+  Invoke-WebRequest 'https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip' -OutFile $engineZip
+  $tmp = Join-Path $Work 'engine.tmp'
+  if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+  Expand-Archive $engineZip -DestinationPath $tmp
+  Copy-Item (Join-Path $tmp '*') $engineDir -Recurse -Force
+  Remove-Item -Recurse -Force $tmp, $engineZip
+  Set-Content $engineStamp 'replaced'
+}
+$flutterPatch = '.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff'
+if ($FlutterVersion -eq '3.24.5' -and (Test-Path $flutterPatch)) {
+  git -C $Flutter apply --check (Resolve-Path $flutterPatch) 2>$null
+  if ($LASTEXITCODE -eq 0) { Run git -C $Flutter apply (Resolve-Path $flutterPatch) }
+}
+
+Step 'cargo'
+# build.py runs cargo, flutter and the portable packer; --vram as upstream.
+$env:CARGO_INCREMENTAL = '0'
+Run py -3.12 -m pip install -q -r libs/portable/requirements.txt
+Run py -3.12 ./build.py --portable --flutter --hwcodec --vram
+
+# ---------------------------------------------------------------- package
+Step 'package'
+$prof = Get-Content $ProfilePath -Raw | ConvertFrom-Json
+$app = "$($prof.'app-name')".Trim()
+$pkg = if ($app -and $app -ne 'RustDesk') { $app.ToLower() } else { 'rustdesk' }
+$exe = Get-ChildItem -Filter 'rustdesk-*-install.exe' | Select-Object -First 1
+if (-not $exe) { throw 'build.py produced no installer exe' }
+$dest = Join-Path $Out "${pkg}_${Tag}_x86_64-install.exe"
+Move-Item $exe.FullName $dest -Force
+Write-Output "RDCB-ARTIFACT $dest"
+
+Step 'source_archive'
+$name = "${pkg}_${Tag}_source"
+$stage = Join-Path $Work "stage-$name"
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Path $stage | Out-Null
+@(
+  "Source of $app $Tag, built from RustDesk (AGPL-3.0-only, (c) Purslane Tech Pte. Ltd. and contributors).",
+  "Upstream: $Repo", "Tag: $Tag", "Commit: $(git rev-parse HEAD)", 'Submodules:'
+) + (git submodule status --recursive) + @(
+  "Built: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))", '',
+  'patches.diff lists every change against upstream. build-recipe.ps1 is the',
+  'script that produced the package (tool versions are read from upstream workflows).'
+) | Set-Content (Join-Path $stage 'SOURCE-INFO.txt') -Encoding utf8
+(git diff) + (git submodule foreach --recursive --quiet 'git diff --src-prefix="a/$displaypath/" --dst-prefix="b/$displaypath/"') |
+  Set-Content (Join-Path $stage 'patches.diff') -Encoding utf8
+Copy-Item $PSCommandPath (Join-Path $stage 'build-recipe.ps1')
+$files = git ls-files --recurse-submodules
+$tree = Join-Path $stage $name
+foreach ($f in $files) {
+  $target = Join-Path $tree $f
+  New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+  Copy-Item -LiteralPath $f -Destination $target -ErrorAction SilentlyContinue
+}
+Move-Item (Join-Path $stage '*.txt'), (Join-Path $stage '*.diff'), (Join-Path $stage '*.ps1') $tree
+$zipOut = Join-Path $Out "$name.zip"
+if (Test-Path $zipOut) { Remove-Item $zipOut }
+Compress-Archive -Path $tree -DestinationPath $zipOut
+Remove-Item -Recurse -Force $stage
+Write-Output "RDCB-ARTIFACT $zipOut"
+
+Step 'done'
