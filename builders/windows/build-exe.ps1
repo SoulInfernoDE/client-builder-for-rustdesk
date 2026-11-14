@@ -26,7 +26,10 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-function Step($name) { Write-Output "RDCB-STEP $name" }
+# Protocol lines go straight to stdout so they are never held back by the
+# PowerShell pipeline, even when a later error ends the script.
+function Say($line) { [Console]::Out.WriteLine($line); [Console]::Out.Flush() }
+function Step($name) { Say "RDCB-STEP $name" }
 function Env($name, $default) {
   $v = [Environment]::GetEnvironmentVariable($name)
   if ([string]::IsNullOrWhiteSpace($v)) { return $default } else { return $v }
@@ -40,7 +43,7 @@ function Run {
 function Refresh-Path {
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
               [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
-              "$env:USERPROFILE\.cargo\bin"
+              "$env:USERPROFILE\.cargo\bin;C:\Program Files\LLVM\bin"
 }
 
 $Work = Env 'RDCB_WORK' 'C:\rdcb'
@@ -223,7 +226,7 @@ $exe = Get-ChildItem -Filter 'rustdesk-*-install.exe' | Select-Object -First 1
 if (-not $exe) { throw 'build.py produced no installer exe' }
 $dest = Join-Path $Out "${pkg}_${Tag}_x86_64-install.exe"
 Move-Item $exe.FullName $dest -Force
-Write-Output "RDCB-ARTIFACT $dest"
+Say "RDCB-ARTIFACT $dest"
 
 Step 'source_archive'
 $name = "${pkg}_${Tag}_source"
@@ -253,6 +256,6 @@ $zipOut = Join-Path $Out "$name.zip"
 if (Test-Path $zipOut) { Remove-Item $zipOut }
 Compress-Archive -Path $tree -DestinationPath $zipOut
 Remove-Item -Recurse -Force $stage
-Write-Output "RDCB-ARTIFACT $zipOut"
+Say "RDCB-ARTIFACT $zipOut"
 
 Step 'done'
