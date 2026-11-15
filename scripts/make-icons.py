@@ -81,12 +81,28 @@ def png(size):
             + chunk(b"IDAT", zlib.compress(render(size), 9)) + chunk(b"IEND", b""))
 
 
+def ico(sizes):
+    """Windows icon with embedded PNG images (supported since Vista)."""
+    images = [png(n) for n in sizes]
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    entries = b""
+    for n, data in zip(sizes, images):
+        dim = 0 if n >= 256 else n
+        entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset)
+        offset += len(data)
+    return header + entries + b"".join(images)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     for name, size in SIZES.items():
         with open(os.path.join(OUT, name), "wb") as f:
             f.write(png(size))
         print(name)
+    with open(os.path.join(OUT, "icon.ico"), "wb") as f:
+        f.write(ico([16, 24, 32, 48, 64, 128, 256]))
+    print("icon.ico")
     return 0
 
 
