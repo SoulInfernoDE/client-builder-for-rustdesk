@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::brand::{self, escape_basic, escape_dart};
+use crate::brand::{self, escape_basic, escape_dart, escape_rc};
 use crate::profile::split_host_port;
 use crate::signing::{self, BuilderKey, UPSTREAM_CUSTOM_CLIENT_KEY};
 use crate::{ClientProfile, Error, Result};
@@ -32,6 +32,7 @@ const PORTABLE_TOML: &str = "libs/portable/Cargo.toml";
 const PORTABLE_MAIN: &str = "libs/portable/src/main.rs";
 const TABBAR_DART: &str = "flutter/lib/desktop/widgets/tabbar_widget.dart";
 const SETTINGS_DART: &str = "flutter/lib/desktop/pages/desktop_setting_page.dart";
+const RUNNER_RC: &str = "flutter/windows/runner/Runner.rc";
 
 /// One anchored replacement.
 #[derive(Debug, Clone, Serialize)]
@@ -185,6 +186,23 @@ fn brand_ops(p: &ClientProfile) -> Vec<PatchOp> {
             format!(r#"OriginalFilename = "{pkg}.exe""#)));
         ops.push(op(toml, r#"All rights reserved.""#,
             format!(r#"All rights reserved. {}.""#, escape_basic(&notice))));
+    }
+    // Version info of the Windows Flutter runner (shown by Explorer and the
+    // task manager). The installer renames the exe to <app name>.exe itself.
+    let rc = |key: &str, from: &str, to: &str| {
+        op(RUNNER_RC,
+            &format!(r#"VALUE "{key}", "{from}" "\0""#),
+            format!(r#"VALUE "{key}", "{}" "\0""#, escape_rc(to)))
+    };
+    ops.push(rc("FileDescription", "RustDesk Remote Desktop", &format!("{app} Remote Desktop")));
+    ops.push(rc("InternalName", "rustdesk", &pkg));
+    ops.push(rc("OriginalFilename", "rustdesk.exe", &format!("{pkg}.exe")));
+    ops.push(rc("ProductName", "RustDesk", app));
+    ops.push(op(RUNNER_RC,
+        r#"Purslane Tech Pte. Ltd. All rights reserved." "\0""#,
+        format!(r#"Purslane Tech Pte. Ltd. All rights reserved. {}." "\0""#, escape_rc(&notice))));
+    if !p.company.trim().is_empty() {
+        ops.push(rc("CompanyName", "Purslane Tech Pte. Ltd.", p.company.trim()));
     }
     ops.push(op(PORTABLE_MAIN, r#"const APP_PREFIX: &str = "rustdesk";"#,
         format!(r#"const APP_PREFIX: &str = "{pkg}";"#)));

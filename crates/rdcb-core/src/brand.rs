@@ -161,6 +161,11 @@ pub fn escape_basic(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Escapes text for a Windows resource script string (`""` for a quote).
+pub fn escape_rc(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\"\"")
+}
+
 /// Escapes text for the body of a Dart string literal (either quote style).
 pub fn escape_dart(s: &str) -> String {
     s.replace('\\', "\\\\")
@@ -229,5 +234,6 @@ mod tests {
     fn escaping() {
         assert_eq!(escape_basic(r#"A "B" \ C"#), r#"A \"B\" \\ C"#);
         assert_eq!(escape_dart("O'Neil $5"), r"O\'Neil \$5");
+        assert_eq!(escape_rc(r#"A "B" \"#), r#"A ""B"" \\"#);
     }
 }

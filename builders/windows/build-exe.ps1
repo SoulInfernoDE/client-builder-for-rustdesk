@@ -237,6 +237,13 @@ if ($FlutterVersion -eq '3.24.5' -and (Test-Path $flutterPatch)) {
 Step 'cargo'
 # build.py runs cargo, flutter and the portable packer; --vram as upstream.
 $env:CARGO_INCREMENTAL = '0'
+# build.py and the portable packer call "python3", which on Windows is only
+# the Microsoft Store placeholder. A shim first in PATH points to real Python.
+$python = (Native py -3.12 -c 'import sys; print(sys.executable)' | Select-Object -Last 1).Trim()
+$shim = Join-Path $Work 'tools\shim'
+New-Item -ItemType Directory -Force -Path $shim | Out-Null
+Set-Content -Path (Join-Path $shim 'python3.cmd') -Value "@`"$python`" %*" -Encoding ascii
+$env:Path = "$shim;$env:Path"
 Run py -3.12 -m pip install -q -r libs/portable/requirements.txt
 Run py -3.12 ./build.py --portable --flutter --hwcodec --vram
 
