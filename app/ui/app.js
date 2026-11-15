@@ -262,7 +262,7 @@ async function saveKey() {
   try {
     const path = await dialog.save({ defaultPath: "builder.key" });
     if (!path) return;
-    await invoke("write_text_file", { path, content: state.secret + "\n" });
+    await invoke("write_secret_file", { path, content: state.secret + "\n" });
     setStatus($("build-step"), t("ui.out.key.saved", { path }));
   } catch (e) {
     setStatus($("build-step"), errorText(e), true);

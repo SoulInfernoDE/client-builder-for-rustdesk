@@ -130,7 +130,19 @@ pub fn plan_ops(plan: &PatchPlan<'_>) -> Result<Vec<PatchOp>> {
             format!("{}.to_owned()", rust_str(p.api.trim().trim_end_matches('/'))),
         ));
     }
-    if let Some(key) = plan.builder_key {
+    // The embedded config carries the app name and the settings. Without a
+    // builder key a one-time key is used: the client works the same, but it
+    // cannot be re-configured with a custom.txt later.
+    let one_time;
+    let key = match plan.builder_key {
+        Some(k) => Some(k),
+        None if needs_embedded_config(p) => {
+            one_time = BuilderKey::generate();
+            Some(&one_time)
+        }
+        None => None,
+    };
+    if let Some(key) = key {
         ops.push(op(
             COMMON_RS,
             &format!("const KEY: &str = {};", rust_str(UPSTREAM_CUSTOM_CLIENT_KEY)),
@@ -152,6 +164,16 @@ pub fn plan_ops(plan: &PatchPlan<'_>) -> Result<Vec<PatchOp>> {
     }
     ops.extend(brand_ops(p));
     Ok(ops)
+}
+
+/// True when the profile has settings that only the embedded config carries
+/// (server, key and API are compiled in separately).
+pub fn needs_embedded_config(p: &ClientProfile) -> bool {
+    p.is_rebranded()
+        || !p.relay.trim().is_empty()
+        || !p.default_settings.is_empty()
+        || !p.override_settings.is_empty()
+        || !p.hard_settings.is_empty()
 }
 
 /// Cosmetic rebranding: product metadata, window title, portable prefix and
@@ -245,6 +267,13 @@ pub fn apply_ops(root: &Path, ops: &[PatchOp]) -> Result<Vec<PatchResult>> {
         // profile and key produces the very same replacement text.
         let outcome = match content.matches(o.find.as_str()).count() {
             _ if content.contains(o.replace.as_str()) => PatchOutcome::AlreadyApplied,
+            // A second embedded config would stack on the first one.
+            _ if o.replace.contains(EMBED_MARKER) && content.contains(EMBED_MARKER) => {
+                return Err(Error::PatchAnchor {
+                    file: o.file.clone(),
+                    anchor: "embedded config already present; start from a clean source tree".into(),
+                })
+            }
             1 => {
                 *content = content.replacen(o.find.as_str(), &o.replace, 1);
                 PatchOutcome::Applied
@@ -320,7 +349,7 @@ mod tests {
             host: "rd.example.org:31116".into(),
             key: server_key.clone(),
             api: "https://rd.example.org/".into(),
-            company: "Acme \"Ltd\"".into(),
+            company: "Acme (Ltd)".into(),
             ..Default::default()
         };
         let key = BuilderKey::generate();
@@ -331,7 +360,7 @@ mod tests {
         assert!(r.iter().any(|x| x.outcome == PatchOutcome::Skipped));
         let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(toml.contains(r#"ProductName = "AcmeDesk""#));
-        assert!(toml.contains(r#"Copyright Purslane. All rights reserved. Modified by Acme \"Ltd\", 20"#), "{toml}");
+        assert!(toml.contains(r#"Copyright Purslane. All rights reserved. Modified by Acme (Ltd), 20"#), "{toml}");
         let en = std::fs::read_to_string(dir.join("src/lang/en.rs")).unwrap();
         assert!(en.contains(r#"("About RustDesk", "About AcmeDesk")"#));
         let cfg = std::fs::read_to_string(dir.join(HBB_CONFIG)).unwrap();
@@ -348,6 +377,24 @@ mod tests {
         // signed blob which differs per run only if the key differs.
         let r2 = patch_source(&dir, &plan).unwrap();
         assert!(r2.iter().all(|x| x.outcome != PatchOutcome::Applied), "{r2:?}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn one_time_key_without_builder_key() {
+        let dir = fake_tree();
+        let profile = ClientProfile {
+            app_name: "AcmeDesk".into(),
+            host: "h".into(),
+            ..Default::default()
+        };
+        let plan = PatchPlan { profile: &profile, builder_key: None };
+        patch_source(&dir, &plan).unwrap();
+        let common = std::fs::read_to_string(dir.join(COMMON_RS)).unwrap();
+        assert!(common.contains(EMBED_MARKER));
+        assert!(!common.contains(UPSTREAM_CUSTOM_CLIENT_KEY));
+        // Patching again with another one-time key must not stack configs.
+        assert!(matches!(patch_source(&dir, &plan), Err(Error::PatchAnchor { .. })));
         std::fs::remove_dir_all(dir).ok();
     }
 

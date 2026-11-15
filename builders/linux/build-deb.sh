@@ -36,7 +36,11 @@ RDCB_PROFILE="$(realpath "$RDCB_PROFILE")"
 step() { echo "RDCB-STEP $*"; }
 
 mkdir -p "$RDCB_WORK" "$RDCB_OUT"
+RDCB_OUT="$(realpath "$RDCB_OUT")"
 cd "$RDCB_WORK"
+# Jobs share the source tree in the work directory: one at a time.
+exec 9>"$RDCB_WORK/.rdcb.lock"
+flock 9
 export DEBIAN_FRONTEND=noninteractive
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -152,9 +156,10 @@ PATH="$FLUTTER/bin:$PATH" python3 ./build.py --flutter --skip-cargo
 step package
 # Package, binary, unit and desktop names must equal the lower-cased app name:
 # upstream derives them at runtime (src/platform/linux.rs).
-APP="$(jq -r '."app-name" // empty' "$RDCB_PROFILE")"
-COMPANY="$(jq -r '.company // empty' "$RDCB_PROFILE")"
-HOMEPAGE="$(jq -r '.homepage // empty' "$RDCB_PROFILE")"
+jqs() { jq -r "(.\"$1\" // \"\") | gsub(\"^\\\\s+|\\\\s+$\"; \"\")" "$RDCB_PROFILE"; }
+APP="$(jqs app-name)"
+COMPANY="$(jqs company)"
+HOMEPAGE="$(jqs homepage)"
 if [[ -n "$APP" && "$APP" != "RustDesk" ]]; then
   PKG="${APP,,}"
 else
@@ -177,14 +182,27 @@ rebrand_deb() { # rebrand_deb <deb>: rename rustdesk -> $PKG inside the package
     sed -i -e "s/rustdesk/$PKG/g" -e "s/RustDesk/$APP/g" "$f"
   done < <(find "$x/DEBIAN" "$x/usr/share/$PKG/files" "$x/usr/share/applications" \
              -type f ! -name md5sums ! -name control -print0)
-  sed -i -e "s/^Package: .*/Package: $PKG/" \
-         -e "s/^Description: .*/Description: $APP remote desktop client (built from RustDesk source)/" \
-         -e "s|^Maintainer: .*|Maintainer: ${COMPANY:-$APP} <noreply@invalid>|" "$x/DEBIAN/control"
-  if [[ -n "$HOMEPAGE" ]]; then
-    sed -i "s|^Homepage: .*|Homepage: $HOMEPAGE|" "$x/DEBIAN/control"
-  else
-    sed -i '/^Homepage: /d' "$x/DEBIAN/control"
-  fi
+  # Values go through the environment, never through sed patterns.
+  PKG="$PKG" APP="$APP" COMPANY="$COMPANY" HOMEPAGE="$HOMEPAGE" python3 - "$x/DEBIAN/control" <<'PY'
+import os, sys
+path = sys.argv[1]
+env = os.environ
+fields = {
+    "Package": env["PKG"],
+    "Description": env["APP"] + " remote desktop client (built from RustDesk source)",
+    "Maintainer": (env["COMPANY"] or env["APP"]) + " <noreply@invalid>",
+    "Homepage": env["HOMEPAGE"],
+}
+out = []
+for line in open(path, encoding="utf-8").read().splitlines():
+    key = line.split(":", 1)[0]
+    if key in fields:
+        if fields[key]:
+            out.append(key + ": " + fields[key])
+        continue
+    out.append(line)
+open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+PY
   (cd "$x" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
   # md5sums legitimately lists lib/librustdesk.so (loaded by that name).
   if grep -rIl --exclude=md5sums rustdesk "$x/DEBIAN" "$x/usr/share/$PKG/files" "$x/usr/share/applications"; then

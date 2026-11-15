@@ -155,20 +155,24 @@ pub fn probe_api_http(base: &str, timeout: Duration) -> Result<ApiInfo> {
 }
 
 fn parse_api_response(base: &str, resp: &[u8]) -> Result<ApiInfo> {
-    let text = String::from_utf8_lossy(resp);
-    let (head, body) = text
-        .split_once("\r\n\r\n")
+    let split = resp
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
         .ok_or_else(|| Error::Protocol("malformed HTTP response".into()))?;
+    let head = String::from_utf8_lossy(&resp[..split]);
+    let body = &resp[split + 4..];
     let status: u16 = head
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| Error::Protocol("malformed HTTP status".into()))?;
-    let chunked = head
-        .lines()
-        .any(|l| l.to_ascii_lowercase().starts_with("transfer-encoding:") && l.to_ascii_lowercase().contains("chunked"));
-    let body = if chunked { dechunk(body) } else { body.to_owned() };
-    let login_options = serde_json::from_str::<Vec<String>>(body.trim()).unwrap_or_default();
+    let chunked = head.lines().any(|l| {
+        let l = l.to_ascii_lowercase();
+        l.starts_with("transfer-encoding:") && l.contains("chunked")
+    });
+    let body = if chunked { dechunk(body) } else { body.to_vec() };
+    let text = String::from_utf8_lossy(&body);
+    let login_options = serde_json::from_str::<Vec<String>>(text.trim()).unwrap_or_default();
     Ok(ApiInfo {
         url: base.trim_end_matches('/').to_owned(),
         status,
@@ -176,16 +180,22 @@ fn parse_api_response(base: &str, resp: &[u8]) -> Result<ApiInfo> {
     })
 }
 
-fn dechunk(body: &str) -> String {
-    let mut out = String::new();
-    let mut rest = body;
-    while let Some((size, after)) = rest.split_once("\r\n") {
-        let Ok(n) = usize::from_str_radix(size.trim(), 16) else { break };
-        if n == 0 || after.len() < n {
+/// Decodes a chunked HTTP body; chunk sizes count bytes, so this works on
+/// bytes, not text.
+fn dechunk(mut rest: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(eol) = rest.windows(2).position(|w| w == b"\r\n") {
+        let size = String::from_utf8_lossy(&rest[..eol]);
+        let Ok(n) = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16) else { break };
+        let data = &rest[eol + 2..];
+        if n == 0 || data.len() < n {
             break;
         }
-        out.push_str(&after[..n]);
-        rest = after[n..].trim_start_matches("\r\n");
+        out.extend_from_slice(&data[..n]);
+        rest = &data[n..];
+        if rest.starts_with(b"\r\n") {
+            rest = &rest[2..];
+        }
     }
     out
 }
@@ -312,5 +322,9 @@ mod tests {
         let i = parse_api_response("http://h:21114", r).unwrap();
         assert_eq!(i.status, 200);
         assert_eq!(i.login_options, vec!["common-oidc/x".to_string()]);
+        // Multi-byte text split across chunks must not panic.
+        let r = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[\"\xc3\r\n3\r\n\xa4\"]\r\n0\r\n\r\n";
+        let i = parse_api_response("http://h", r).unwrap();
+        assert_eq!(i.login_options, vec!["ä".to_string()]);
     }
 }

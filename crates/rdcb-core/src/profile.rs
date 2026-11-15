@@ -52,6 +52,9 @@ impl ClientProfile {
         if !self.android_id.trim().is_empty() {
             validate_android_id(self.android_id.trim())?;
         }
+        validate_text("company", self.company.trim())?;
+        validate_url("homepage", self.homepage.trim())?;
+        validate_url("source-url", self.source_url.trim())?;
         if self.host.trim().is_empty() {
             return Err(Error::InvalidProfile("host is empty".into()));
         }
@@ -127,6 +130,41 @@ pub fn validate_app_name(name: &str) -> Result<()> {
         Err(Error::InvalidProfile(format!(
             "app name {name:?}: use 2-40 letters, digits, '-', '.', '+', starting with a letter or digit"
         )))
+    }
+}
+
+/// Characters that free-text fields must not contain: they end up in shell,
+/// cmd.exe, PowerShell, sed, RTF, TOML, Dart and MSI strings.
+const FORBIDDEN_TEXT: &[char] = &['"', '\\', '`', '$', '%', '&', '|', '<', '>', '^', ';'];
+
+/// Company and similar free text: printable, single line, no quoting
+/// characters (see `FORBIDDEN_TEXT`), at most 100 characters.
+pub fn validate_text(field: &str, v: &str) -> Result<()> {
+    if v.chars().count() > 100
+        || v.chars().any(|c| c.is_control() || FORBIDDEN_TEXT.contains(&c))
+    {
+        return Err(Error::InvalidProfile(format!(
+            "{field}: at most 100 characters, no line breaks and none of {}",
+            FORBIDDEN_TEXT.iter().collect::<String>()
+        )));
+    }
+    Ok(())
+}
+
+/// Optional http(s) URL without whitespace or quoting characters.
+pub fn validate_url(field: &str, v: &str) -> Result<()> {
+    if v.is_empty() {
+        return Ok(());
+    }
+    let ok = (v.starts_with("https://") || v.starts_with("http://"))
+        && v.len() <= 300
+        && !v.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '`' | '<' | '>' | '|' | '^')
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::InvalidProfile(format!("{field}: expected an http(s) URL without spaces or quotes")))
     }
 }
 
@@ -210,6 +248,12 @@ mod tests {
         assert!(validate_android_id("com.example.desk").is_ok());
         assert!(validate_android_id("com.1x").is_err());
         assert!(validate_android_id("single").is_err());
+        assert!(validate_text("company", "Müller GmbH & Co").is_err());
+        assert!(validate_text("company", "Müller GmbH (Ost)").is_ok());
+        assert!(validate_text("company", "a\nb").is_err());
+        assert!(validate_url("homepage", "https://x.example/?a=1&b=2").is_ok());
+        assert!(validate_url("homepage", "ftp://x").is_err());
+        assert!(validate_url("homepage", "https://x y").is_err());
     }
 
     #[test]

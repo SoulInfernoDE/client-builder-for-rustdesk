@@ -158,6 +158,30 @@ fn write_text_file(path: PathBuf, content: String) -> CmdResult<()> {
     Ok(std::fs::write(path, content)?)
 }
 
+/// Writes a file only the owner can read (the private signing key).
+#[tauri::command]
+fn write_secret_file(path: PathBuf, content: String) -> CmdResult<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)?;
+        // An existing file keeps its mode on open; tighten it explicitly.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(content.as_bytes())?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(std::fs::write(path, content)?)
+    }
+}
+
 #[derive(Deserialize)]
 struct BuildArgs {
     profile: ClientProfile,
@@ -228,6 +252,7 @@ fn main() {
             make_custom_txt,
             read_text_file,
             write_text_file,
+            write_secret_file,
             run_build,
         ])
         .run(tauri::generate_context!())

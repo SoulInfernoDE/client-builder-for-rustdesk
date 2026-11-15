@@ -72,6 +72,13 @@ $Repo = Env 'RDCB_REPO' 'https://github.com/rustdesk/rustdesk.git'
 # Git URL of this builder; passed in by rdcb (from its Cargo metadata).
 $BuilderRepo = Env 'RDCB_BUILDER_REPO' ''
 New-Item -ItemType Directory -Force -Path $Work, $Out | Out-Null
+# Jobs share the source tree in the work directory: one at a time. The lock
+# is released when this process ends.
+$lockFile = Join-Path $Work '.rdcb.lock'
+while ($true) {
+  try { $script:WorkLock = [IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None'); break }
+  catch { Say 'waiting for another build in this work directory'; Start-Sleep -Seconds 15 }
+}
 
 # ---------------------------------------------------------------- packages
 Step 'packages'
@@ -249,7 +256,7 @@ Run py -3.12 ./build.py --portable --flutter --hwcodec --vram
 
 # ---------------------------------------------------------------- package
 Step 'package'
-$prof = Get-Content $ProfilePath -Raw | ConvertFrom-Json
+$prof = Get-Content $ProfilePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $app = "$($prof.'app-name')".Trim()
 $pkg = if ($app -and $app -ne 'RustDesk') { $app.ToLower() } else { 'rustdesk' }
 $exe = Get-ChildItem -Filter 'rustdesk-*-install.exe' | Select-Object -First 1
@@ -279,7 +286,8 @@ if (-not $msbuild) { throw 'MSBuild not found' }
 Push-Location res\msi
 try {
   $manufacturer = if ($company) { $company } elseif ($app -ne 'RustDesk') { $app } else { 'Purslane Tech Pte. Ltd.' }
-  Run python3.cmd preprocess.py --arp -d $dist --app-name $app -m $manufacturer
+  # Not through the python3.cmd shim: cmd.exe would interpret the arguments.
+  Run py -3.12 preprocess.py --arp -d $dist --app-name $app -m $manufacturer
   if ($app -ne 'RustDesk') {
     # preprocess.py rewrites the upstream text by swapping the company name,
     # which would drop the upstream copyright. Ship an AGPL notice instead.
@@ -288,6 +296,7 @@ try {
       foreach ($c in $text.ToCharArray()) {
         $code = [int]$c
         if ($c -eq '\' -or $c -eq '{' -or $c -eq '}') { [void]$sb.Append('\' + $c) }
+        elseif ($code -gt 32767) { [void]$sb.Append("\u$($code - 65536)?") }
         elseif ($code -gt 127) { [void]$sb.Append("\u$code?") }
         else { [void]$sb.Append($c) }
       }

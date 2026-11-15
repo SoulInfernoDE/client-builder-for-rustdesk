@@ -152,7 +152,8 @@ fn stream(mut cmd: Command, on_event: &dyn Fn(BuildEvent)) -> Result<Streamed> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let (tx, rx) = mpsc::channel::<(bool, String)>();
+    // (stdout?, text, line complete?)
+    let (tx, rx) = mpsc::channel::<(bool, String, bool)>();
     let mut readers = Vec::new();
     for (is_stdout, r) in [
         (true, Box::new(child.stdout.take().expect("piped")) as Box<dyn std::io::Read + Send>),
@@ -167,9 +168,10 @@ fn stream(mut cmd: Command, on_event: &dyn Fn(BuildEvent)) -> Result<Streamed> {
                 match reader.read_until(b'\n', &mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
+                        let complete = buf.ends_with(b"\n");
                         let line = String::from_utf8_lossy(&buf);
                         let line = line.trim_end_matches(['\r', '\n']).to_owned();
-                        if tx.send((is_stdout, line)).is_err() {
+                        if tx.send((is_stdout, line, complete)).is_err() {
                             break;
                         }
                     }
@@ -179,7 +181,13 @@ fn stream(mut cmd: Command, on_event: &dyn Fn(BuildEvent)) -> Result<Streamed> {
     }
     drop(tx);
     let mut out = Streamed { success: false, artifacts: Vec::new(), stdout_lines: 0, exit: None };
-    for (is_stdout, line) in rx {
+    for (is_stdout, line, complete) in rx {
+        // A line cut off by a dropped connection is shown but neither counted
+        // (the follow-up resumes before it) nor parsed as a protocol line.
+        if !complete {
+            on_event(BuildEvent::Log { line });
+            continue;
+        }
         if is_stdout {
             out.stdout_lines += 1;
         }
@@ -200,6 +208,16 @@ fn stream(mut cmd: Command, on_event: &dyn Fn(BuildEvent)) -> Result<Streamed> {
     Ok(out)
 }
 
+/// Removes a local job directory (which may hold the signing key) on every
+/// exit path, including errors.
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
 /// Runs a build and returns the local artifact paths.
 pub fn run(req: &BuildRequest, on_event: &dyn Fn(BuildEvent)) -> Result<Vec<PathBuf>> {
     req.profile.validate()?;
@@ -207,6 +225,10 @@ pub fn run(req: &BuildRequest, on_event: &dyn Fn(BuildEvent)) -> Result<Vec<Path
         return Err(Error::Build(format!("recipe not found: {}", req.recipe.display())));
     }
     std::fs::create_dir_all(&req.output_dir)?;
+    // Recipes change their working directory, so they need an absolute path.
+    let mut req = req.clone();
+    req.output_dir = std::fs::canonicalize(&req.output_dir)?;
+    let req = &req;
     let profile_json = serde_json::to_string_pretty(&req.profile)?;
 
     let result = match &req.backend {
@@ -261,9 +283,17 @@ fn run_local(
 ) -> Result<(bool, Vec<PathBuf>)> {
     let job = req.output_dir.join(".job");
     std::fs::create_dir_all(&job)?;
+    let _cleanup = RemoveOnDrop(job.clone());
     let profile = job.join("profile.json");
     std::fs::write(&profile, profile_json)?;
-    let mut cmd = Command::new("bash");
+    let mut cmd = match RemoteShell::for_recipe(&req.recipe) {
+        RemoteShell::Posix => Command::new("bash"),
+        RemoteShell::PowerShell => {
+            let mut c = Command::new("powershell");
+            c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]);
+            c
+        }
+    };
     cmd.arg(&req.recipe)
         .env("RDCB_PROFILE", &profile)
         .env("RDCB_OUT", &req.output_dir);
@@ -280,9 +310,7 @@ fn run_local(
     } else if let Some(b) = req.local_rdcb.as_ref().filter(|p| p.is_file()) {
         cmd.env("RDCB_BIN", b);
     }
-    let r = stream(cmd, on_event);
-    std::fs::remove_file(&key_path).ok();
-    let r = r?;
+    let r = stream(cmd, on_event)?;
     Ok((r.success, r.artifacts))
 }
 
@@ -361,9 +389,13 @@ impl RemoteShell {
         let q = self.quote(dir);
         self.wrap(match self {
             RemoteShell::Posix => format!("mkdir -p {q} && chmod 700 {q}"),
-            RemoteShell::PowerShell => {
-                format!("New-Item -ItemType Directory -Force -Path {q} | Out-Null")
-            }
+            // The job directory holds the signing key: no inherited access
+            // for other users (C:\ grants Authenticated Users by default).
+            RemoteShell::PowerShell => format!(
+                "New-Item -ItemType Directory -Force -Path {q} | Out-Null; \
+                 icacls {q} /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' \
+                 \"$($env:USERDOMAIN)\\$($env:USERNAME):(OI)(CI)F\" | Out-Null"
+            ),
         })
     }
 
@@ -402,7 +434,8 @@ impl RemoteShell {
                         "#!/bin/bash\n{prep}{vars}bash {r}\nrc=$?\nrm -f {k}\necho \"RDCB-EXIT $rc\"\n",
                         r = sh_quote(recipe), k = sh_quote(key))),
                     ("start.sh", format!(
-                        "#!/bin/bash\nsetsid nohup bash {j}/runner.sh > {j}/job.log 2>&1 < /dev/null &\n\
+                        "#!/bin/bash\nmkdir {j}/started.lock 2>/dev/null || exec bash {j}/follow.sh 0\n\
+                         setsid nohup bash {j}/runner.sh > {j}/job.log 2>&1 < /dev/null &\n\
                          echo $! > {j}/runner.pid\nexec bash {j}/follow.sh 0\n")),
                     ("follow.sh", format!(
                         "#!/bin/bash\nskip=${{1:-0}}\n\
@@ -427,7 +460,9 @@ impl RemoteShell {
                          finally {{ Remove-Item -Force -ErrorAction SilentlyContinue {k}; Write-Output \"RDCB-EXIT $rc\" }}\r\n",
                         r = q(recipe), k = q(key))),
                     ("start.ps1", format!(
-                        "$cmd = 'cmd.exe /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{win}\\runner.ps1\" > \"{win}\\job.log\" 2>&1'\r\n\
+                        "try {{ New-Item -ItemType Directory -Path '{win}\\started.lock' -ErrorAction Stop | Out-Null }}\r\n\
+                         catch {{ & '{win}\\follow.ps1' -Skip 0; exit $LASTEXITCODE }}\r\n\
+                         $cmd = 'cmd.exe /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{win}\\runner.ps1\" > \"{win}\\job.log\" 2>&1'\r\n\
                          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{ CommandLine = $cmd; CurrentDirectory = '{win}' }}\r\n\
                          if ($r.ReturnValue -ne 0) {{ [Console]::Out.WriteLine('RDCB-EXIT 1'); exit 1 }}\r\n\
                          Set-Content -LiteralPath '{win}\\runner.pid' -Value $r.ProcessId\r\n\
@@ -533,11 +568,9 @@ fn run_ssh(
     let remote_job = format!("{work}/jobs/{job_id}");
     let local_job = req.output_dir.join(format!(".job-{job_id}"));
     std::fs::create_dir_all(&local_job)?;
+    let _cleanup = RemoveOnDrop(local_job.clone());
     std::fs::write(local_job.join("profile.json"), profile_json)?;
     std::fs::copy(&req.recipe, local_job.join(shell.recipe_name()))?;
-    if let Some(k) = &req.signing_key {
-        write_private_file(&local_job.join("builder.key"), k)?;
-    }
     // Ship a local rdcb unless the user named one on the build host; only
     // when the binary is built for the build host's system.
     let rdcb_name = match shell {
@@ -587,6 +620,9 @@ fn run_ssh(
         std::fs::write(local_job.join(name), content)?;
         upload_names.push(name.into());
     }
+    if let Some(k) = &req.signing_key {
+        write_private_file(&local_job.join("builder.key"), k)?;
+    }
 
     let mut mk = ssh_base("ssh", port, identity);
     mk.arg(dest).arg(shell.mkdir(&remote_job));
@@ -604,21 +640,27 @@ fn run_ssh(
     let uploaded = run_checked(up);
     // The local copy of the key is not needed any more.
     std::fs::remove_dir_all(&local_job).ok();
-    uploaded?;
+    if let Err(e) = uploaded {
+        // A partial upload may already have placed the key there.
+        let mut clean = ssh_base("ssh", port, identity);
+        clean.arg(dest).arg(shell.remove(&remote_job));
+        run_checked(clean).ok();
+        return Err(e);
+    }
 
     // Start detached, then follow the log; resume after dropped connections.
+    // Starting is idempotent (started.lock), so it is repeated until the
+    // first line arrived.
     let mut remote_artifacts = Vec::new();
     let mut seen = 0usize;
     let mut exit = None;
-    let mut skip = None;
-    for attempt in 0..=MAX_RECONNECTS {
-        if attempt > 0 {
-            on_event(BuildEvent::Reconnecting { attempt });
-            std::thread::sleep(RECONNECT_DELAY);
-        }
+    let mut failures = 0u32;
+    let mut attempt = 0u32;
+    loop {
         let mut run = ssh_base("ssh", port, identity);
         run.args(["-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]);
-        run.arg(dest).arg(shell.job_command(&remote_job, skip));
+        let resume = (seen > 0).then_some(seen);
+        run.arg(dest).arg(shell.job_command(&remote_job, resume));
         let r = stream(run, on_event)?;
         seen += r.stdout_lines;
         remote_artifacts.extend(r.artifacts);
@@ -626,7 +668,20 @@ fn run_ssh(
             exit = r.exit;
             break;
         }
-        skip = Some(seen);
+        // Only consecutive attempts without progress count against the limit.
+        failures = if r.stdout_lines > 0 { 0 } else { failures + 1 };
+        if failures > MAX_RECONNECTS {
+            break;
+        }
+        attempt += 1;
+        on_event(BuildEvent::Reconnecting { attempt });
+        std::thread::sleep(RECONNECT_DELAY);
+    }
+    if exit.is_none() {
+        // The job may still be running; keep it for a later look.
+        return Err(Error::Build(format!(
+            "lost the connection to the build host; the job may still run in {remote_job}"
+        )));
     }
     let success = exit == Some(0);
 

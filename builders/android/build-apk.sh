@@ -31,7 +31,11 @@ RUST_TARGET=aarch64-linux-android
 step() { echo "RDCB-STEP $*"; }
 
 mkdir -p "$RDCB_WORK" "$RDCB_OUT"
+RDCB_OUT="$(realpath "$RDCB_OUT")"
 cd "$RDCB_WORK"
+# Jobs share the source tree in the work directory: one at a time.
+exec 9>"$RDCB_WORK/.rdcb.lock"
+flock 9
 export DEBIAN_FRONTEND=noninteractive
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -177,7 +181,7 @@ sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/bui
 (cd flutter && PATH="$FLUTTER/bin:$PATH" flutter build apk --release --target-platform android-arm64 --split-per-abi)
 
 step package
-APP="$(jq -r '."app-name" // empty' "$RDCB_PROFILE")"
+APP="$(jq -r '(."app-name" // "") | gsub("^\\s+|\\s+$"; "")' "$RDCB_PROFILE")"
 if [[ -n "$APP" && "$APP" != "RustDesk" ]]; then PKG="${APP,,}"; else APP="RustDesk"; PKG="rustdesk"; fi
 apk="flutter/build/app/outputs/flutter-apk/app-$ABI-release.apk"
 [[ -f "$apk" ]] || { echo "flutter produced no $apk" >&2; exit 1; }

@@ -46,18 +46,14 @@ impl Ipv4Net {
     }
 
     fn mask(&self) -> u32 {
-        if self.prefix == 0 {
-            0
-        } else {
-            u32::MAX << (32 - self.prefix)
-        }
+        u32::MAX.checked_shl(32 - u32::from(self.prefix)).unwrap_or(0)
     }
 
     pub fn host_count(&self) -> u32 {
         match self.prefix {
             32 => 1,
             31 => 2,
-            p => (1u32 << (32 - p)) - 2,
+            p => (1u64 << (32 - p)).saturating_sub(2).min(u64::from(u32::MAX)) as u32,
         }
     }
 
@@ -68,8 +64,8 @@ impl Ipv4Net {
             32 => vec![self.addr],
             31 => vec![Ipv4Addr::from(net), Ipv4Addr::from(net + 1)],
             p => {
-                let size = 1u32 << (32 - p);
-                (1..size - 1).map(|i| Ipv4Addr::from(net + i)).collect()
+                let size = 1u64 << (32 - p);
+                (1..size - 1).map(|i| Ipv4Addr::from(net.wrapping_add(i as u32))).collect()
             }
         }
     }
@@ -220,6 +216,8 @@ mod tests {
         assert_eq!(h.first().unwrap().to_string(), "192.0.2.1");
         assert_eq!(h.last().unwrap().to_string(), "192.0.2.254");
         assert!(Ipv4Net::parse("10.0.0.0/33").is_err());
+        // /0 must not overflow (scanning it is refused elsewhere).
+        assert_eq!(Ipv4Net::parse("0.0.0.0/0").unwrap().host_count(), u32::MAX - 1);
         let big = Ipv4Net::parse("10.1.2.3/8").unwrap().clamp_for_auto_scan();
         assert_eq!(big.to_string(), "10.1.0.0/22");
     }
