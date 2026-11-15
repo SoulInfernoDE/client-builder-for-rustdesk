@@ -332,6 +332,9 @@ fn cmd_build(tr: Tr, a: &ArgMatches) -> Res {
         BuildEvent::Step { name } => eprintln!("{}", tr.f("msg.build_step", &[("name", &name)])),
         BuildEvent::Log { line } => eprintln!("{line}"),
         BuildEvent::Artifact { .. } => {}
+        BuildEvent::Reconnecting { attempt } => {
+            eprintln!("{}", tr.f("msg.build_reconnect", &[("attempt", &attempt.to_string())]))
+        }
         BuildEvent::Finished { artifacts, .. } => {
             for p in artifacts {
                 println!("{}", tr.f("msg.build_artifact", &[("path", &p.display().to_string())]));

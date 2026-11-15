@@ -396,6 +396,8 @@ async function init() {
       appendLog(t("msg.build_step", { name: payload.name }));
     } else if (payload.event === "log") {
       appendLog(payload.line);
+    } else if (payload.event === "reconnecting") {
+      appendLog(t("msg.build_reconnect", { attempt: payload.attempt }));
     }
   });
 

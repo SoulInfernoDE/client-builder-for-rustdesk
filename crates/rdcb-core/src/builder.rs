@@ -6,6 +6,11 @@
 //! profile and optional signing key, either on this machine or on a remote
 //! host via the system `ssh`/`scp`. The script reports progress with lines
 //! `RDCB-STEP <name>` and results with `RDCB-ARTIFACT <path>`.
+//!
+//! On SSH hosts the recipe runs detached from the SSH session and writes
+//! `job.log`; the builder follows that log and reconnects after a dropped
+//! connection, so a network hiccup does not kill an hour-long build. The
+//! detached runner ends the log with `RDCB-EXIT <code>`.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -82,6 +87,9 @@ pub enum BuildEvent {
     Step { name: String },
     Log { line: String },
     Artifact { path: PathBuf },
+    /// The SSH connection dropped; the build keeps running on the host and
+    /// the log is followed again from where it stopped.
+    Reconnecting { attempt: u32 },
     Finished { success: bool, artifacts: Vec<PathBuf> },
 }
 
@@ -125,42 +133,70 @@ fn run_checked(mut c: Command) -> Result<()> {
     }
 }
 
-/// Runs `cmd`, forwards its merged output as events, returns artifact paths
-/// (as reported by the recipe, i.e. on the build host).
-fn stream(mut cmd: Command, on_event: &dyn Fn(BuildEvent)) -> Result<(bool, Vec<PathBuf>)> {
+/// Result of following one command's output.
+struct Streamed {
+    success: bool,
+    artifacts: Vec<PathBuf>,
+    /// Lines received on stdout (used to resume a followed log).
+    stdout_lines: usize,
+    /// Exit code reported by a detached runner (`RDCB-EXIT <code>`).
+    exit: Option<i32>,
+}
+
+/// Runs `cmd`, forwards its merged output as events. Output is decoded
+/// lossily: Windows hosts do not always write UTF-8.
+fn stream(mut cmd: Command, on_event: &dyn Fn(BuildEvent)) -> Result<Streamed> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let (tx, rx) = mpsc::channel::<String>();
+    let (tx, rx) = mpsc::channel::<(bool, String)>();
     let mut readers = Vec::new();
-    for r in [
-        Box::new(child.stdout.take().expect("piped")) as Box<dyn std::io::Read + Send>,
-        Box::new(child.stderr.take().expect("piped")),
+    for (is_stdout, r) in [
+        (true, Box::new(child.stdout.take().expect("piped")) as Box<dyn std::io::Read + Send>),
+        (false, Box::new(child.stderr.take().expect("piped"))),
     ] {
         let tx = tx.clone();
         readers.push(std::thread::spawn(move || {
-            for line in BufReader::new(r).lines().map_while(|l| l.ok()) {
-                if tx.send(line).is_err() {
-                    break;
+            let mut reader = BufReader::new(r);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf);
+                        let line = line.trim_end_matches(['\r', '\n']).to_owned();
+                        if tx.send((is_stdout, line)).is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         }));
     }
     drop(tx);
-    let mut artifacts = Vec::new();
-    for line in rx {
+    let mut out = Streamed { success: false, artifacts: Vec::new(), stdout_lines: 0, exit: None };
+    for (is_stdout, line) in rx {
+        if is_stdout {
+            out.stdout_lines += 1;
+        }
+        if let Some(code) = line.strip_prefix("RDCB-EXIT ") {
+            out.exit = code.trim().parse().ok().or(Some(1));
+            continue;
+        }
         let ev = classify_line(&line);
         if let BuildEvent::Artifact { path } = &ev {
-            artifacts.push(path.clone());
+            out.artifacts.push(path.clone());
         }
         on_event(ev);
     }
     for r in readers {
         r.join().ok();
     }
-    Ok((child.wait()?.success(), artifacts))
+    out.success = child.wait()?.success();
+    Ok(out)
 }
 
 /// Runs a build and returns the local artifact paths.
@@ -245,7 +281,8 @@ fn run_local(
     }
     let r = stream(cmd, on_event);
     std::fs::remove_file(&key_path).ok();
-    r
+    let r = r?;
+    Ok((r.success, r.artifacts))
 }
 
 /// Shell dialect of the build host, chosen by the recipe type.
@@ -339,37 +376,137 @@ impl RemoteShell {
         })
     }
 
-    /// Runs the recipe with `env`, then deletes the key file in any case.
-    fn run_recipe(self, env: &[(&str, String)], recipe: &str, key: &str, chmod: Option<&str>) -> String {
+    /// Scripts placed into the job directory: `runner` runs the recipe with
+    /// `env` and always deletes the key, `start` launches the runner detached
+    /// from the SSH session, `follow` prints `job.log` from a line number on
+    /// until the runner ends.
+    fn job_scripts(
+        self,
+        job: &str,
+        env: &[(&str, String)],
+        recipe: &str,
+        key: &str,
+        chmod: Option<&str>,
+    ) -> Vec<(&'static str, String)> {
         match self {
             RemoteShell::Posix => {
-                let vars: Vec<String> =
-                    env.iter().map(|(k, v)| format!("{k}={}", sh_quote(v))).collect();
-                let prep = chmod.map(|p| format!("chmod 755 {} && ", sh_quote(p))).unwrap_or_default();
-                format!(
-                    "{prep}{} bash {}; rc=$?; rm -f {}; exit $rc",
-                    vars.join(" "),
-                    sh_quote(recipe),
-                    sh_quote(key)
-                )
-            }
-            RemoteShell::PowerShell => {
                 let vars: String = env
                     .iter()
-                    .map(|(k, v)| format!("$env:{k} = {}; ", self.quote(v)))
+                    .map(|(k, v)| format!("export {k}={}\n", sh_quote(v)))
                     .collect();
-                self.wrap(format!(
-                    "$ErrorActionPreference = 'Stop'; {vars}$rc = 0; \
-                     try {{ & {r}; if ($LASTEXITCODE) {{ $rc = $LASTEXITCODE }} }} \
-                     catch {{ Write-Output $_; $rc = 1 }} \
-                     finally {{ Remove-Item -Force -ErrorAction SilentlyContinue {k} }}; exit $rc",
-                    r = self.quote(recipe),
-                    k = self.quote(key),
-                ))
+                let prep = chmod.map(|p| format!("chmod 755 {}\n", sh_quote(p))).unwrap_or_default();
+                let j = sh_quote(job);
+                vec![
+                    ("runner.sh", format!(
+                        "#!/bin/bash\n{prep}{vars}bash {r}\nrc=$?\nrm -f {k}\necho \"RDCB-EXIT $rc\"\n",
+                        r = sh_quote(recipe), k = sh_quote(key))),
+                    ("start.sh", format!(
+                        "#!/bin/bash\nsetsid nohup bash {j}/runner.sh > {j}/job.log 2>&1 < /dev/null &\n\
+                         echo $! > {j}/runner.pid\nexec bash {j}/follow.sh 0\n")),
+                    ("follow.sh", format!(
+                        "#!/bin/bash\nskip=${{1:-0}}\n\
+                         for i in $(seq 120); do [ -s {j}/runner.pid ] && [ -f {j}/job.log ] && break; sleep 1; done\n\
+                         tail -n +$((skip + 1)) --pid=\"$(cat {j}/runner.pid)\" -f {j}/job.log\n\
+                         code=$(grep -a '^RDCB-EXIT ' {j}/job.log | tail -n 1 | cut -d' ' -f2)\n\
+                         [ -n \"$code\" ] || {{ echo 'RDCB-EXIT 1'; exit 1; }}\nexit \"$code\"\n")),
+                ]
+            }
+            RemoteShell::PowerShell => {
+                let win = job.replace('/', "\\");
+                let q = |s: &str| self.quote(s);
+                let vars: String = env
+                    .iter()
+                    .map(|(k, v)| format!("$env:{k} = {}\r\n", q(v)))
+                    .collect();
+                vec![
+                    ("runner.ps1", format!(
+                        "{vars}$rc = 0\r\n\
+                         try {{ & {r}; if ($LASTEXITCODE) {{ $rc = $LASTEXITCODE }} }}\r\n\
+                         catch {{ Write-Output \"ERROR: $_\"; Write-Output $_.ScriptStackTrace; $rc = 1 }}\r\n\
+                         finally {{ Remove-Item -Force -ErrorAction SilentlyContinue {k}; Write-Output \"RDCB-EXIT $rc\" }}\r\n",
+                        r = q(recipe), k = q(key))),
+                    ("start.ps1", format!(
+                        "$cmd = 'cmd.exe /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{win}\\runner.ps1\" > \"{win}\\job.log\" 2>&1'\r\n\
+                         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{ CommandLine = $cmd; CurrentDirectory = '{win}' }}\r\n\
+                         if ($r.ReturnValue -ne 0) {{ [Console]::Out.WriteLine('RDCB-EXIT 1'); exit 1 }}\r\n\
+                         Set-Content -LiteralPath '{win}\\runner.pid' -Value $r.ProcessId\r\n\
+                         & '{win}\\follow.ps1' -Skip 0\r\nexit $LASTEXITCODE\r\n")),
+                    ("follow.ps1", FOLLOW_PS1.replace("{JOB}", &win)),
+                ]
             }
         }
     }
+
+    /// Command that starts the job (`skip` = None) or resumes following it.
+    fn job_command(self, job: &str, skip: Option<usize>) -> String {
+        match (self, skip) {
+            (RemoteShell::Posix, None) => format!("bash {}", sh_quote(&format!("{job}/start.sh"))),
+            (RemoteShell::Posix, Some(n)) => {
+                format!("bash {} {n}", sh_quote(&format!("{job}/follow.sh")))
+            }
+            (RemoteShell::PowerShell, None) => {
+                self.wrap(format!("& {}; exit $LASTEXITCODE", self.quote(&format!("{job}/start.ps1"))))
+            }
+            (RemoteShell::PowerShell, Some(n)) => self.wrap(format!(
+                "& {} -Skip {n}; exit $LASTEXITCODE",
+                self.quote(&format!("{job}/follow.ps1"))
+            )),
+        }
+    }
 }
+
+/// Follows `job.log` of a detached Windows runner from line `Skip` on, raw
+/// bytes, until `RDCB-EXIT` appears or the runner vanished.
+const FOLLOW_PS1: &str = r#"param([int]$Skip = 0)
+$job = '{JOB}'
+$log = "$job\job.log"
+$pidFile = "$job\runner.pid"
+for ($i = 0; $i -lt 120 -and -not ((Test-Path $log) -and (Test-Path $pidFile)); $i++) { Start-Sleep 1 }
+$out = [Console]::OpenStandardOutput()
+$buf = New-Object byte[] 65536
+$offset = [long]0
+$tail = ''
+$idle = 0
+$skipped = $Skip -le 0
+while ($true) {
+  $got = $false
+  if (Test-Path $log) {
+    $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+    try {
+      if (-not $skipped) {
+        $seen = 0
+        while ($seen -lt $Skip -and ($n = $fs.Read($buf, 0, $buf.Length)) -gt 0) {
+          for ($i = 0; $i -lt $n; $i++) {
+            if ($buf[$i] -eq 10) { $seen++; if ($seen -eq $Skip) { $offset += $i + 1; break } }
+          }
+          if ($seen -lt $Skip) { $offset += $n }
+        }
+        $skipped = $seen -ge $Skip
+        if (-not $skipped) { $offset = 0 }
+      }
+      if ($skipped) {
+        [void]$fs.Seek($offset, 'Begin')
+        while (($n = $fs.Read($buf, 0, $buf.Length)) -gt 0) {
+          $out.Write($buf, 0, $n); $out.Flush(); $offset += $n; $got = $true
+          $tail = $tail + [Text.Encoding]::Default.GetString($buf, 0, $n)
+          if ($tail.Length -gt 4096) { $tail = $tail.Substring($tail.Length - 4096) }
+        }
+      }
+    } finally { $fs.Close() }
+  }
+  if ($tail -match 'RDCB-EXIT (-?\d+)') { exit [int]$Matches[1] }
+  if (-not $got) {
+    $alive = (Test-Path $pidFile) -and [bool](Get-Process -Id ([int](Get-Content $pidFile)) -ErrorAction SilentlyContinue)
+    if ($alive) { $idle = 0 } else { $idle++ }
+    if ($idle -gt 5) { [Console]::Out.WriteLine('RDCB-EXIT 1'); exit 1 }
+    Start-Sleep -Seconds 2
+  }
+}
+"#;
+
+/// Reconnect attempts while following a detached build, and their spacing.
+const MAX_RECONNECTS: u32 = 30;
+const RECONNECT_DELAY: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// File name of a path printed by the build host (either separator).
 fn remote_file_name(path: &str) -> Option<&str> {
@@ -413,24 +550,6 @@ fn run_ssh(
         std::fs::copy(src, local_job.join(rdcb_name))?;
     }
 
-    let mut mk = ssh_base("ssh", port, identity);
-    mk.arg(dest).arg(shell.mkdir(&remote_job));
-    run_checked(mk)?;
-
-    let mut up = ssh_base("scp", port, identity);
-    up.arg("-q");
-    for f in ["profile.json", shell.recipe_name(), "builder.key", rdcb_name] {
-        let p = local_job.join(f);
-        if p.exists() {
-            up.arg(p);
-        }
-    }
-    up.arg(format!("{dest}:{remote_job}/"));
-    let uploaded = run_checked(up);
-    // The local copy of the key is not needed any more.
-    std::fs::remove_dir_all(&local_job).ok();
-    uploaded?;
-
     let key_path = format!("{remote_job}/builder.key");
     let mut env: Vec<(&str, String)> = vec![
         ("RDCB_PROFILE", format!("{remote_job}/profile.json")),
@@ -457,9 +576,58 @@ fn run_ssh(
         }
     }
     let recipe = format!("{remote_job}/{}", shell.recipe_name());
-    let mut run = ssh_base("ssh", port, identity);
-    run.arg(dest).arg(shell.run_recipe(&env, &recipe, &key_path, chmod));
-    let (success, remote_artifacts) = stream(run, on_event)?;
+    let mut upload_names: Vec<String> = vec![
+        "profile.json".into(),
+        shell.recipe_name().into(),
+        "builder.key".into(),
+        rdcb_name.into(),
+    ];
+    for (name, content) in shell.job_scripts(&remote_job, &env, &recipe, &key_path, chmod) {
+        std::fs::write(local_job.join(name), content)?;
+        upload_names.push(name.into());
+    }
+
+    let mut mk = ssh_base("ssh", port, identity);
+    mk.arg(dest).arg(shell.mkdir(&remote_job));
+    run_checked(mk)?;
+
+    let mut up = ssh_base("scp", port, identity);
+    up.arg("-q");
+    for f in &upload_names {
+        let p = local_job.join(f);
+        if p.exists() {
+            up.arg(p);
+        }
+    }
+    up.arg(format!("{dest}:{remote_job}/"));
+    let uploaded = run_checked(up);
+    // The local copy of the key is not needed any more.
+    std::fs::remove_dir_all(&local_job).ok();
+    uploaded?;
+
+    // Start detached, then follow the log; resume after dropped connections.
+    let mut remote_artifacts = Vec::new();
+    let mut seen = 0usize;
+    let mut exit = None;
+    let mut skip = None;
+    for attempt in 0..=MAX_RECONNECTS {
+        if attempt > 0 {
+            on_event(BuildEvent::Reconnecting { attempt });
+            std::thread::sleep(RECONNECT_DELAY);
+        }
+        let mut run = ssh_base("ssh", port, identity);
+        run.args(["-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]);
+        run.arg(dest).arg(shell.job_command(&remote_job, skip));
+        let r = stream(run, on_event)?;
+        seen += r.stdout_lines;
+        remote_artifacts.extend(r.artifacts);
+        if r.exit.is_some() {
+            exit = r.exit;
+            break;
+        }
+        skip = Some(seen);
+    }
+    let success = exit == Some(0);
 
     let mut local = Vec::new();
     for a in &remote_artifacts {
@@ -498,13 +666,29 @@ mod tests {
         assert_eq!(ps.work_dir("/opt/rdcb"), "C:/rdcb");
         assert_eq!(ps.work_dir("D:/build/"), "D:/build/".trim_end_matches('/'));
         assert_eq!(ps.quote("it's"), "'it''s'");
-        let cmd = ps.run_recipe(&[("RDCB_TAG", "1.5.3".into())], "C:/r.ps1", "C:/k", None);
-        let b64 = cmd.rsplit(' ').next().unwrap();
-        let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
-        let utf16: Vec<u16> = raw.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        let script = String::from_utf16(&utf16).unwrap();
-        assert!(script.contains("$env:RDCB_TAG = '1.5.3';"), "{script}");
-        assert!(script.contains("Remove-Item -Force -ErrorAction SilentlyContinue 'C:/k'"));
+        let decode = |cmd: &str| {
+            let b64 = cmd.rsplit(' ').next().unwrap();
+            let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).unwrap();
+            let utf16: Vec<u16> = raw.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16(&utf16).unwrap()
+        };
+        let env = [("RDCB_TAG", "1.5.3".to_string())];
+        let files = ps.job_scripts("C:/rdcb/jobs/1", &env, "C:/rdcb/jobs/1/recipe.ps1", "C:/rdcb/jobs/1/builder.key", None);
+        let runner = &files.iter().find(|(n, _)| *n == "runner.ps1").unwrap().1;
+        assert!(runner.contains("$env:RDCB_TAG = '1.5.3'"), "{runner}");
+        assert!(runner.contains("Remove-Item -Force -ErrorAction SilentlyContinue 'C:/rdcb/jobs/1/builder.key'"));
+        assert!(runner.contains("RDCB-EXIT $rc"));
+        let start = &files.iter().find(|(n, _)| *n == "start.ps1").unwrap().1;
+        assert!(start.contains(r#"> "C:\rdcb\jobs\1\job.log" 2>&1"#), "{start}");
+        let follow = &files.iter().find(|(n, _)| *n == "follow.ps1").unwrap().1;
+        assert!(follow.contains(r"$job = 'C:\rdcb\jobs\1'"));
+        assert_eq!(decode(&ps.job_command("C:/rdcb/jobs/1", None)), "& 'C:/rdcb/jobs/1/start.ps1'; exit $LASTEXITCODE");
+        assert_eq!(decode(&ps.job_command("C:/rdcb/jobs/1", Some(42))), "& 'C:/rdcb/jobs/1/follow.ps1' -Skip 42; exit $LASTEXITCODE");
+        let px = RemoteShell::Posix;
+        let files = px.job_scripts("/opt/rdcb/jobs/1", &env, "/opt/rdcb/jobs/1/recipe.sh", "/opt/rdcb/jobs/1/builder.key", Some("/opt/rdcb/jobs/1/rdcb"));
+        let runner = &files.iter().find(|(n, _)| *n == "runner.sh").unwrap().1;
+        assert!(runner.contains("export RDCB_TAG='1.5.3'\n") && runner.contains("chmod 755 '/opt/rdcb/jobs/1/rdcb'"));
+        assert_eq!(px.job_command("/opt/rdcb/jobs/1", Some(7)), "bash '/opt/rdcb/jobs/1/follow.sh' 7");
         assert_eq!(remote_file_name(r"C:/rdcb/jobs/1/out\acme_1.5.3_x86_64-install.exe"), Some("acme_1.5.3_x86_64-install.exe"));
         assert_eq!(remote_file_name("/opt/x/a.deb"), Some("a.deb"));
         assert_eq!(remote_file_name("/opt/x/"), None);
