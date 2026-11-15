@@ -59,6 +59,12 @@ Every source change is an anchored replacement that must match exactly once;
 if RustDesk changes the code, the build stops with a clear error instead of
 producing a client that silently ignores its configuration.
 
+## Download
+
+Installers of the desktop app (Linux `.deb` and `.AppImage`, Windows `.msi`
+and setup `.exe`) and the `rdcb` command line tool are attached to the
+releases of this repository. The desktop app contains the command line tool.
+
 ## Quick start (command line)
 
 ```sh
@@ -121,8 +127,9 @@ template [`builders/ci/build-client.yml`](builders/ci/build-client.yml).
 
 For SSH builds the build host needs key-based SSH login (OpenSSH server on
 Windows). The recipe runs detached on the build host, so a dropped connection
-does not stop the build: the builder reconnects and continues showing the log. The recipe also
-needs the `rdcb` program on the build host; the CLI and the app upload their
+does not stop the build: the builder reconnects and continues showing the
+log. Only one build runs per work directory at a time. The recipe also needs
+the `rdcb` program on the build host; the CLI and the app upload their
 own copy automatically (the app ships it) when it was built for the build
 host's system. For another system pass a matching binary with
 `--upload-rdcb`, install `rdcb` there (on Windows also found in
@@ -139,8 +146,10 @@ builder enforces this with the options `enable-check-update` and
 `allow-auto-update`.
 
 The RustDesk copyright notice in the about dialog and the program metadata is
-kept. The builder adds "Modified by <company>, <date>" and, if given, the
-source code URL.
+kept, and so is "Powered by RustDesk" on the main screen. The builder adds
+"Modified by <company>, <date>" and, if given, the source code URL. With a
+homepage in the profile, the client's website and privacy links open it
+instead of rustdesk.com; for Windows the MSI shows an AGPL licence notice.
 
 ## Handing out built clients (AGPL)
 

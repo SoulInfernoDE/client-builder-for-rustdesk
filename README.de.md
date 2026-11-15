@@ -65,6 +65,13 @@ Jede Quellcode-Änderung ist eine verankerte Ersetzung, die genau einmal passen
 muss. Ändert RustDesk den Code, bricht der Build mit einer klaren Meldung ab,
 statt einen Client zu erzeugen, der seine Konfiguration stillschweigend ignoriert.
 
+## Download
+
+Installationspakete der Desktop-App (Linux `.deb` und `.AppImage`, Windows
+`.msi` und Setup-`.exe`) und das Kommandozeilenprogramm `rdcb` hängen an den
+Releases dieses Repositorys. Die Desktop-App enthält das
+Kommandozeilenprogramm.
+
 ## Schnellstart (Kommandozeile)
 
 ```sh
@@ -130,8 +137,8 @@ Workflow-Vorlage [`builders/ci/build-client.yml`](builders/ci/build-client.yml).
 Für Builds per SSH braucht der Build-Host eine SSH-Anmeldung per Schlüssel
 (unter Windows den OpenSSH-Server). Das Rezept läuft auf dem Build-Host
 losgelöst, ein Verbindungsabbruch stoppt den Build also nicht: Der Builder
-verbindet sich neu und zeigt das Log weiter an.
-Das Rezept braucht außerdem das Programm `rdcb` auf dem Build-Host; CLI und
+verbindet sich neu und zeigt das Log weiter an. Pro Arbeitsverzeichnis läuft
+immer nur ein Build. Das Rezept braucht außerdem das Programm `rdcb` auf dem Build-Host; CLI und
 App laden ihre eigene Kopie automatisch hoch (die App bringt sie mit). Das
 klappt, wenn diese Binary für das System des Build-Hosts gebaut ist. Für ein
 anderes System eine passende Binary mit `--upload-rdcb` mitgeben, `rdcb` dort
@@ -150,8 +157,11 @@ erzwingt das zusätzlich über die Optionen `enable-check-update` und
 `allow-auto-update`.
 
 Der Copyright-Vermerk von RustDesk im Über-Dialog und in den
-Programm-Metadaten bleibt erhalten. Der Builder ergänzt „Modified by <Firma>,
-<Datum>“ und, falls angegeben, die URL des Quelltexts.
+Programm-Metadaten bleibt erhalten, ebenso „Powered by RustDesk“ auf dem
+Startbildschirm. Der Builder ergänzt „Modified by <Firma>, <Datum>“ und, falls
+angegeben, die URL des Quelltexts. Mit einer Homepage im Profil öffnen die
+Website- und Datenschutz-Links des Clients diese statt rustdesk.com; unter
+Windows zeigt das MSI einen AGPL-Lizenzhinweis.
 
 ## Gebaute Clients weitergeben (AGPL)
 
