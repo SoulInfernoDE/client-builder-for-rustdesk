@@ -118,7 +118,7 @@
   "ui.out.custom.save": "Signierte custom.txt speichern …",
   "ui.out.custom.saved": "custom.txt in {path} gespeichert. Neben das Client-Programm legen.",
   "ui.out.build.title": "Client bauen",
-  "ui.out.build.hint": "Kompiliert RustDesk mit deinen Einstellungen aus dem Quellcode. Der erste Build lädt und kompiliert viel und dauert lange; spätere Builds nutzen den Cache. Linux-Builds laufen unter Linux (.deb, x86_64), Windows-Builds unter Windows (Installer-.exe, x64); per SSH muss der Build-Host das Zielsystem sein.",
+  "ui.out.build.hint": "Kompiliert RustDesk mit deinen Einstellungen aus dem Quellcode. Der erste Build lädt und kompiliert viel und dauert lange; spätere Builds nutzen den Cache. Linux (.deb) und Android (.apk) werden auf einem Linux-Host gebaut, Windows (.exe und .msi) auf einem Windows-Host; per SSH muss der Build-Host zum Ziel passen.",
   "ui.out.build.backend": "Bauen auf",
   "ui.out.build.local": "diesem Computer",
   "ui.out.build.ssh": "einem Build-Host per SSH",

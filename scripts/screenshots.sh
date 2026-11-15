@@ -31,7 +31,8 @@ for lang in en de; do
 
   click 162 92
   typein 265 186 "AcmeDesk"
-  typein 519 476 "enable-lan-discovery=Y"
+  typein 773 319 "Acme Ltd"
+  typein 519 630 "enable-lan-discovery=Y"
   import -window root -crop 1040x780+0+0 +repage "$OUT/$lang-client.png"
 
   click 264 92

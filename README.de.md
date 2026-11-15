@@ -108,9 +108,14 @@ Arbeitsverzeichnis (Standard `/opt/rdcb`).
 | Ziel | Rezept | Build-Host |
 | --- | --- | --- |
 | Linux `.deb` (x86_64, Flutter-Oberfläche) | `builders/linux/build-deb.sh` | Ubuntu 22.04/24.04, root, ~40 GB Platte, 16 GB RAM empfohlen |
-| Windows-Installer `.exe` (x64, Flutter-Oberfläche) | `builders/windows/build-exe.ps1` | Windows 10/11 x64, Administrator, ~60 GB Platte; installiert Visual Studio Build Tools, LLVM, Rust, Python und Git per winget |
+| Windows-Installer `.exe` und `.msi` (x64, Flutter-Oberfläche) | `builders/windows/build-exe.ps1` | Windows 10/11 x64, Administrator, ~60 GB Platte; installiert Visual Studio Build Tools, LLVM, Rust, Python und Git per winget |
+| Android `.apk` (arm64, Flutter-Oberfläche) | `builders/android/build-apk.sh` | derselbe Linux-Build-Host wie für `.deb`, ~25 GB mehr Platte; lädt Android-SDK, -NDK und JDK |
 
-Das Ziel wählst du mit `--target linux|windows` (CLI) oder in der App. Jeder
+Das Ziel wählst du mit `--target linux|windows|android` (CLI) oder in der App.
+Die Android-App bekommt eine eigene Anwendungs-ID (Profilfeld `android-id`,
+Standard `com.<name>.client`) und wird mit dem Android-Debug-Schlüssel des
+Build-Hosts signiert (`~/.android/debug.keystore`); diese Datei aufbewahren, um
+Updates veröffentlichen zu können. Jeder
 Build schreibt außerdem das Quelltext-Archiv des Clients
 (`<Name>_<Version>_source.tar.gz` bzw. `.zip`).
 
