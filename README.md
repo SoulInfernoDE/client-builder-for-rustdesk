@@ -101,6 +101,11 @@ the work directory (default `/opt/rdcb`).
 | Target | Recipe | Build host |
 | --- | --- | --- |
 | Linux `.deb` (x86_64, Flutter UI) | `builders/linux/build-deb.sh` | Ubuntu 22.04/24.04, root, ~40 GB disk, 16 GB RAM recommended |
+| Windows installer `.exe` (x64, Flutter UI) | `builders/windows/build-exe.ps1` | Windows 10/11 x64, administrator, ~60 GB disk; installs Visual Studio Build Tools, LLVM, Rust, Python and Git with winget |
+
+Choose the target with `--target linux|windows` (CLI) or in the app. Each
+build also writes the source archive of the client
+(`<name>_<version>_source.tar.gz` or `.zip`).
 
 The recipe reads the tool versions (Rust, Flutter, vcpkg,
 flutter_rust_bridge) from the workflows of the RustDesk version being built,
@@ -110,11 +115,14 @@ recipe installs system packages.
 To build on GitHub Actions or Forgejo Actions instead, use the workflow
 template [`builders/ci/build-client.yml`](builders/ci/build-client.yml).
 
-For SSH builds the build host needs key-based SSH login. The recipe also
+For SSH builds the build host needs key-based SSH login (OpenSSH server on
+Windows). The recipe runs detached on the build host, so a dropped connection
+does not stop the build: the builder reconnects and continues showing the log. The recipe also
 needs the `rdcb` program on the build host; the CLI and the app upload their
-own copy automatically (the app ships it), which works when the build host has
-the same operating system and architecture. Otherwise install `rdcb` there
-and pass its path with `--rdcb-bin`.
+own copy automatically (the app ships it) when it was built for the build
+host's system. For another system pass a matching binary with
+`--upload-rdcb`, install `rdcb` there (on Windows also found in
+`C:\rdcb\tools\bin`) or pass its path with `--rdcb-bin`.
 
 ## Renaming
 
