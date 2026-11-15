@@ -41,12 +41,17 @@ pub struct ClientProfile {
     /// Where users get the source of the built client (AGPL sections 6, 13);
     /// shown in the about dialog.
     pub source_url: String,
+    /// Android application ID; derived from the app name when empty.
+    pub android_id: String,
 }
 
 impl ClientProfile {
     /// Checks the fields that every output format needs.
     pub fn validate(&self) -> Result<()> {
         validate_app_name(self.app_name.trim())?;
+        if !self.android_id.trim().is_empty() {
+            validate_android_id(self.android_id.trim())?;
+        }
         if self.host.trim().is_empty() {
             return Err(Error::InvalidProfile("host is empty".into()));
         }
@@ -82,6 +87,23 @@ impl ClientProfile {
         }
     }
 
+    /// Android application ID: the configured one, otherwise derived from the
+    /// package name (`com.<name>.client`, invalid characters replaced).
+    pub fn effective_android_id(&self) -> String {
+        if !self.android_id.trim().is_empty() {
+            return self.android_id.trim().to_owned();
+        }
+        let mut seg: String = self
+            .package_name()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        if !seg.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            seg.insert(0, 'a');
+        }
+        format!("com.{seg}.client")
+    }
+
     /// Host without port, as used for the compiled-in rendezvous server list.
     pub fn host_without_port(&self) -> &str {
         split_host_port(self.host.trim()).0
@@ -105,6 +127,22 @@ pub fn validate_app_name(name: &str) -> Result<()> {
         Err(Error::InvalidProfile(format!(
             "app name {name:?}: use 2-40 letters, digits, '-', '.', '+', starting with a letter or digit"
         )))
+    }
+}
+
+/// Android application ID: at least two dot-separated segments, each starting
+/// with a letter and containing letters, digits or `_`.
+pub fn validate_android_id(id: &str) -> Result<()> {
+    let segs: Vec<&str> = id.split('.').collect();
+    let ok = segs.len() >= 2
+        && segs.iter().all(|s| {
+            s.starts_with(|c: char| c.is_ascii_alphabetic())
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::InvalidProfile(format!("android id {id:?}: use e.g. com.example.desk")))
     }
 }
 
@@ -166,6 +204,12 @@ mod tests {
         let p = ClientProfile { app_name: "AcmeDesk".into(), ..Default::default() };
         assert_eq!(p.package_name(), "acmedesk");
         assert_eq!(ClientProfile::default().package_name(), "rustdesk");
+        assert_eq!(p.effective_android_id(), "com.acmedesk.client");
+        let q = ClientProfile { app_name: "9-Desk".into(), ..Default::default() };
+        assert_eq!(q.effective_android_id(), "com.a9_desk.client");
+        assert!(validate_android_id("com.example.desk").is_ok());
+        assert!(validate_android_id("com.1x").is_err());
+        assert!(validate_android_id("single").is_err());
     }
 
     #[test]

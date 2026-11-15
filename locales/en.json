@@ -153,7 +153,11 @@
   "cli.arg.target": "Target platform; selects the build recipe",
   "ui.out.build.target": "Target platform",
   "ui.out.build.target_linux": "Linux (.deb, x86_64)",
-  "ui.out.build.target_windows": "Windows (installer .exe, x64)",
+  "ui.out.build.target_windows": "Windows (installer .exe and .msi, x64)",
   "cli.arg.upload_rdcb": "Local rdcb binary to upload to the build host (must match its system); default: this program",
-  "msg.build_reconnect": "Connection to the build host lost; the build keeps running there. Reconnecting (attempt {attempt}) …"
+  "msg.build_reconnect": "Connection to the build host lost; the build keeps running there. Reconnecting (attempt {attempt}) …",
+  "step.msi": "building the MSI package",
+  "step.android_sdk": "preparing the Android SDK and NDK",
+  "ui.out.build.target_android": "Android (APK, arm64)",
+  "ui.field.android_id": "Android application ID (optional)"
 }

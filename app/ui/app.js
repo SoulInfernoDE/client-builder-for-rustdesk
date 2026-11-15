@@ -50,6 +50,7 @@ function readProfile() {
     company: $("p-company").value.trim(),
     homepage: $("p-homepage").value.trim(),
     "source-url": $("p-source-url").value.trim(),
+    "android-id": $("p-android-id").value.trim(),
     "default-settings": parseSettings($("p-default").value),
     "override-settings": parseSettings($("p-override").value),
     "hard-settings": parseSettings($("p-hard").value),
@@ -65,6 +66,7 @@ function writeProfile(p) {
   $("p-company").value = p.company || "";
   $("p-homepage").value = p.homepage || "";
   $("p-source-url").value = p["source-url"] || "";
+  $("p-android-id").value = p["android-id"] || "";
   $("p-default").value = formatSettings(p["default-settings"]);
   $("p-override").value = formatSettings(p["override-settings"]);
   $("p-hard").value = formatSettings(p["hard-settings"]);

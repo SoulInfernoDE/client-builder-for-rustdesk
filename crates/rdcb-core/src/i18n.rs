@@ -142,6 +142,12 @@ mod tests {
                 keys.push(format!("step.{}", s.trim()));
             }
         }
+        let recipe = include_str!("../../../builders/android/build-apk.sh");
+        for line in recipe.lines() {
+            if let Some(s) = line.trim().strip_prefix("step ") {
+                keys.push(format!("step.{}", s.trim()));
+            }
+        }
         let recipe = include_str!("../../../builders/windows/build-exe.ps1");
         for line in recipe.lines() {
             if let Some(s) = line.trim().strip_prefix("Step '") {

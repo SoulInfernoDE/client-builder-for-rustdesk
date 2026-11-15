@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::brand::{self, escape_basic, escape_dart, escape_rc};
+use crate::brand::{self, escape_basic, escape_dart, escape_rc, escape_xml};
 use crate::profile::split_host_port;
 use crate::signing::{self, BuilderKey, UPSTREAM_CUSTOM_CLIENT_KEY};
 use crate::{ClientProfile, Error, Result};
@@ -33,6 +33,8 @@ const PORTABLE_MAIN: &str = "libs/portable/src/main.rs";
 const TABBAR_DART: &str = "flutter/lib/desktop/widgets/tabbar_widget.dart";
 const SETTINGS_DART: &str = "flutter/lib/desktop/pages/desktop_setting_page.dart";
 const RUNNER_RC: &str = "flutter/windows/runner/Runner.rc";
+const ANDROID_GRADLE: &str = "flutter/android/app/build.gradle";
+const ANDROID_MANIFEST: &str = "flutter/android/app/src/main/AndroidManifest.xml";
 
 /// One anchored replacement.
 #[derive(Debug, Clone, Serialize)]
@@ -204,6 +206,14 @@ fn brand_ops(p: &ClientProfile) -> Vec<PatchOp> {
     if !p.company.trim().is_empty() {
         ops.push(rc("CompanyName", "Purslane Tech Pte. Ltd.", p.company.trim()));
     }
+    // Android: own application ID (installs next to the official app) and
+    // launcher labels. The Kotlin namespace stays com.carriez.flutter_hbb.
+    ops.push(op(ANDROID_GRADLE, r#"applicationId "com.carriez.flutter_hbb""#,
+        format!(r#"applicationId "{}""#, p.effective_android_id())));
+    ops.push(op(ANDROID_MANIFEST, r#"android:label="RustDesk""#,
+        format!(r#"android:label="{}""#, escape_xml(app))));
+    ops.push(op(ANDROID_MANIFEST, r#"android:label="RustDesk Input""#,
+        format!(r#"android:label="{} Input""#, escape_xml(app))));
     ops.push(op(PORTABLE_MAIN, r#"const APP_PREFIX: &str = "rustdesk";"#,
         format!(r#"const APP_PREFIX: &str = "{pkg}";"#)));
     ops.push(op(TABBAR_DART, r#""RustDesk","#, format!(r#""{}","#, escape_dart(app))));

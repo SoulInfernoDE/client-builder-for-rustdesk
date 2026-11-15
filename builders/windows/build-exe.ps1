@@ -258,6 +258,66 @@ $dest = Join-Path $Out "${pkg}_${Tag}_x86_64-install.exe"
 Move-Item $exe.FullName $dest -Force
 Say "RDCB-ARTIFACT $dest"
 
+Step 'msi'
+# Same steps as upstream's "Build msi" job (res/msi: WiX v4 + custom actions).
+if (-not $app) { $app = 'RustDesk' }
+$company = "$($prof.company)".Trim()
+$sourceUrl = "$($prof.'source-url')".Trim()
+Native git clean -fdq -- res/msi | Out-Null
+$dist = Join-Path $Work "dist-$Tag"
+if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+Copy-Item -Recurse 'flutter\build\windows\x64\runner\Release' $dist
+# preprocess.py looks for <app name>.exe in the dist directory.
+if ($app -ne 'RustDesk') { Rename-Item (Join-Path $dist 'rustdesk.exe') "$app.exe" }
+$nuget = Join-Path $Work 'tools\nuget.exe'
+if (-not (Test-Path $nuget)) {
+  Invoke-WebRequest 'https://dist.nuget.org/win-x86-commandline/latest/nuget.exe' -OutFile $nuget
+}
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$msbuild = (Native $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1).Trim()
+if (-not $msbuild) { throw 'MSBuild not found' }
+Push-Location res\msi
+try {
+  $manufacturer = if ($company) { $company } elseif ($app -ne 'RustDesk') { $app } else { 'Purslane Tech Pte. Ltd.' }
+  Run python3.cmd preprocess.py --arp -d $dist --app-name $app -m $manufacturer
+  if ($app -ne 'RustDesk') {
+    # preprocess.py rewrites the upstream text by swapping the company name,
+    # which would drop the upstream copyright. Ship an AGPL notice instead.
+    function Rtf($text) {
+      $sb = New-Object Text.StringBuilder
+      foreach ($c in $text.ToCharArray()) {
+        $code = [int]$c
+        if ($c -eq '\' -or $c -eq '{' -or $c -eq '}') { [void]$sb.Append('\' + $c) }
+        elseif ($code -gt 127) { [void]$sb.Append("\u$code?") }
+        else { [void]$sb.Append($c) }
+      }
+      $sb.ToString()
+    }
+    $who = if ($company) { $company } else { $app }
+    $notice = "Modified by $who, $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))."
+    if ($sourceUrl) { $notice += " Source code: $sourceUrl" }
+    $paras = @(
+      $app,
+      "This program is a modified version of RustDesk (https://github.com/rustdesk/rustdesk), Copyright (C) Purslane Tech Pte. Ltd. and contributors.",
+      $notice,
+      'This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, version 3.',
+      'This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details: https://www.gnu.org/licenses/agpl-3.0.html'
+    )
+    $body = ($paras | ForEach-Object { (Rtf $_) + '\par\par' }) -join "`r`n"
+    Set-Content -Path 'Package\License.rtf' -Encoding ascii -Value "{\rtf1\ansi\deff0{\fonttbl{\f0\fswiss Segoe UI;}}\f0\fs18`r`n$body`r`n}"
+  }
+  Run $nuget restore msi.sln
+  # Quoted: PowerShell would split -p:Name=Value into two arguments.
+  Run $msbuild msi.sln '-p:Configuration=Release' '-p:Platform=x64' '/p:TargetVersion=Windows10' '-verbosity:minimal'
+  $msi = Get-ChildItem 'Package\bin\*\Release\en-us\Package.msi' | Select-Object -First 1
+  if (-not $msi) { throw 'msbuild produced no Package.msi' }
+  $msiDest = Join-Path $Out "${pkg}_${Tag}_x64.msi"
+  Move-Item $msi.FullName $msiDest -Force
+  Say "RDCB-ARTIFACT $msiDest"
+} finally {
+  Pop-Location
+}
+
 Step 'source_archive'
 $name = "${pkg}_${Tag}_source"
 $stage = Join-Path $Work "stage-$name"

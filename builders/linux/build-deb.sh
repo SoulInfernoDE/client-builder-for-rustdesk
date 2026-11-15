@@ -23,6 +23,7 @@
 # Progress lines start with "RDCB-STEP <name>" so frontends can show them.
 
 set -euo pipefail
+trap 'echo "recipe failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 : "${RDCB_PROFILE:?RDCB_PROFILE is required}"
 RDCB_WORK="${RDCB_WORK:-/opt/rdcb}"

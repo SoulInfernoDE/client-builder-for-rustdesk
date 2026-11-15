@@ -161,6 +161,14 @@ pub fn escape_basic(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Escapes text for an XML attribute value.
+pub fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// Escapes text for a Windows resource script string (`""` for a quote).
 pub fn escape_rc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\"\"")

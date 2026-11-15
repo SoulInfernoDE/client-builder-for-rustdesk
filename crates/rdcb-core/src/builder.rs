@@ -26,6 +26,7 @@ use crate::{ClientProfile, Error, Result};
 pub const TARGETS: &[(&str, &str)] = &[
     ("linux", "builders/linux/build-deb.sh"),
     ("windows", "builders/windows/build-exe.ps1"),
+    ("android", "builders/android/build-apk.sh"),
 ];
 
 /// Recipe path for a target name.
