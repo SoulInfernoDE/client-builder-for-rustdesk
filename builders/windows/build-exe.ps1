@@ -36,10 +36,29 @@ function Env($name, $default) {
   if ([string]::IsNullOrWhiteSpace($v)) { return $default } else { return $v }
 }
 # Run a native command and fail on a non-zero exit code.
+# Runs a native program. Windows PowerShell 5.1 turns every stderr line of a
+# native program into an error record when stderr is redirected, which
+# 'Stop' would make fatal (rustup, git and cargo log to stderr). So stderr is
+# merged into the output as plain text and only the exit code decides.
+# Plain functions on purpose: an advanced function would try to bind
+# arguments such as "-3.12" to its own parameters.
+function Native {
+  $file = $args[0]
+  $rest = @($args | Select-Object -Skip 1)
+  $saved = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    & $file @rest 2>&1 | ForEach-Object { "$_" }
+    $script:NativeExit = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $saved
+  }
+}
 function Run {
-  param([Parameter(Mandatory)][string]$File, [Parameter(ValueFromRemainingArguments)]$Rest)
-  & $File @Rest
-  if ($LASTEXITCODE -ne 0) { throw "$File $($Rest -join ' ') failed with exit code $LASTEXITCODE" }
+  $file = $args[0]
+  $rest = @($args | Select-Object -Skip 1)
+  Native $file @rest
+  if ($script:NativeExit -ne 0) { throw "$file $($rest -join ' ') failed with exit code $script:NativeExit" }
 }
 function Refresh-Path {
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
@@ -57,13 +76,13 @@ New-Item -ItemType Directory -Force -Path $Work, $Out | Out-Null
 # ---------------------------------------------------------------- packages
 Step 'packages'
 function Winget-Install($id, [string[]]$extra) {
-  $listed = winget list --id $id --exact --accept-source-agreements --disable-interactivity 2>$null | Out-String
+  $listed = Native winget list --id $id --exact --accept-source-agreements --disable-interactivity | Out-String
   if ($listed -match [regex]::Escape($id)) { Write-Output "$id already installed"; return }
   $wargs = @('install', '--id', $id, '--exact', '--silent', '--accept-package-agreements',
              '--accept-source-agreements', '--disable-interactivity') + $extra
-  & winget @wargs
+  Native winget @wargs
   # 0 = ok, -1978335189 = already installed / no upgrade
-  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335189) { throw "winget $id failed: $LASTEXITCODE" }
+  if ($script:NativeExit -ne 0 -and $script:NativeExit -ne -1978335189) { throw "winget $id failed: $script:NativeExit" }
 }
 Winget-Install 'Git.Git' @()
 Winget-Install 'Python.Python.3.12' @('--scope', 'machine')
@@ -140,7 +159,7 @@ $env:VCPKG_ROOT = Join-Path $Work 'vcpkg'
 if (-not (Test-Path (Join-Path $env:VCPKG_ROOT '.git'))) {
   Run git clone -q https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
 }
-if ((git -C $env:VCPKG_ROOT rev-parse HEAD) -ne $VcpkgCommit) {
+if ((Native git -C $env:VCPKG_ROOT rev-parse HEAD) -ne $VcpkgCommit) {
   Run git -C $env:VCPKG_ROOT fetch -q origin
   Run git -C $env:VCPKG_ROOT checkout -q $VcpkgCommit
   Run (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') -disableMetrics
@@ -166,14 +185,14 @@ function Install-Flutter($version) {
     Move-Item (Join-Path $tmp 'flutter') $dir
     Remove-Item -Recurse -Force $tmp, $zip
     Run git config --global --add safe.directory ($dir -replace '\\', '/')
-    & (Join-Path $dir 'bin\flutter.bat') --disable-analytics | Out-Null
+    Native (Join-Path $dir 'bin\flutter.bat') --disable-analytics | Out-Null
   }
   return $dir
 }
 
 Step 'bridge'
 $FlutterBridge = Install-Flutter $BridgeFlutter
-$installed = cargo install --list | Out-String
+$installed = Native cargo install --list | Out-String
 if ($installed -notmatch "cargo-expand v$([regex]::Escape($ExpandVersion)):") {
   Run cargo install cargo-expand --version $ExpandVersion --locked
 }
@@ -190,7 +209,7 @@ Run flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output 
 Copy-Item ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h -Force
 $env:Path = $savedPath
 Run git checkout -q -- flutter/pubspec.yaml
-if (Test-Path flutter/pubspec.lock) { git checkout -q -- flutter/pubspec.lock 2>$null }
+if (Test-Path flutter/pubspec.lock) { Native git checkout -q -- flutter/pubspec.lock | Out-Null }
 
 Step 'flutter'
 $Flutter = Install-Flutter $FlutterVersion
@@ -211,8 +230,8 @@ if (-not (Test-Path $engineStamp)) {
 }
 $flutterPatch = '.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff'
 if ($FlutterVersion -eq '3.24.5' -and (Test-Path $flutterPatch)) {
-  git -C $Flutter apply --check (Resolve-Path $flutterPatch) 2>$null
-  if ($LASTEXITCODE -eq 0) { Run git -C $Flutter apply (Resolve-Path $flutterPatch) }
+  Native git -C $Flutter apply --check (Resolve-Path $flutterPatch) | Out-Null
+  if ($script:NativeExit -eq 0) { Run git -C $Flutter apply (Resolve-Path $flutterPatch) }
 }
 
 Step 'cargo'
@@ -239,16 +258,16 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Path $stage | Out-Null
 @(
   "Source of $app $Tag, built from RustDesk (AGPL-3.0-only, (c) Purslane Tech Pte. Ltd. and contributors).",
-  "Upstream: $Repo", "Tag: $Tag", "Commit: $(git rev-parse HEAD)", 'Submodules:'
-) + (git submodule status --recursive) + @(
+  "Upstream: $Repo", "Tag: $Tag", "Commit: $(Native git rev-parse HEAD)", 'Submodules:'
+) + (Native git submodule status --recursive) + @(
   "Built: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))", '',
   'patches.diff lists every change against upstream. build-recipe.ps1 is the',
   'script that produced the package (tool versions are read from upstream workflows).'
 ) | Set-Content (Join-Path $stage 'SOURCE-INFO.txt') -Encoding utf8
-(git diff) + (git submodule foreach --recursive --quiet 'git diff --src-prefix="a/$displaypath/" --dst-prefix="b/$displaypath/"') |
+(Native git diff) + (Native git submodule foreach --recursive --quiet 'git diff --src-prefix="a/$displaypath/" --dst-prefix="b/$displaypath/"') |
   Set-Content (Join-Path $stage 'patches.diff') -Encoding utf8
 Copy-Item $PSCommandPath (Join-Path $stage 'build-recipe.ps1')
-$files = git ls-files --recurse-submodules
+$files = Native git ls-files --recurse-submodules
 $tree = Join-Path $stage $name
 foreach ($f in $files) {
   $target = Join-Path $tree $f
