@@ -33,6 +33,8 @@ const PORTABLE_MAIN: &str = "libs/portable/src/main.rs";
 const TABBAR_DART: &str = "flutter/lib/desktop/widgets/tabbar_widget.dart";
 const SETTINGS_DART: &str = "flutter/lib/desktop/pages/desktop_setting_page.dart";
 const RUNNER_RC: &str = "flutter/windows/runner/Runner.rc";
+const INSTALL_DART: &str = "flutter/lib/desktop/pages/install_page.dart";
+const MOBILE_SETTINGS_DART: &str = "flutter/lib/mobile/pages/settings_page.dart";
 const ANDROID_GRADLE: &str = "flutter/android/app/build.gradle";
 const ANDROID_MANIFEST: &str = "flutter/android/app/src/main/AndroidManifest.xml";
 
@@ -45,6 +47,9 @@ pub struct PatchOp {
     /// Cosmetic edit: skip instead of failing when the anchor is missing.
     #[serde(default)]
     pub optional: bool,
+    /// Replace every occurrence instead of exactly one.
+    #[serde(default)]
+    pub all: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -96,6 +101,7 @@ pub fn plan_ops(plan: &PatchPlan<'_>) -> Result<Vec<PatchOp>> {
         find: find.into(),
         replace,
         optional: false,
+        all: false,
     };
 
     let (host, port) = split_host_port(p.host.trim());
@@ -197,6 +203,7 @@ fn brand_ops(p: &ClientProfile) -> Vec<PatchOp> {
         find: find.into(),
         replace,
         optional: true,
+        all: false,
     };
     let mut ops = Vec::new();
     for toml in [CARGO_TOML, PORTABLE_TOML] {
@@ -227,6 +234,34 @@ fn brand_ops(p: &ClientProfile) -> Vec<PatchOp> {
         format!(r#"Purslane Tech Pte. Ltd. All rights reserved. {}." "\0""#, escape_rc(&notice))));
     if !p.company.trim().is_empty() {
         ops.push(rc("CompanyName", "Purslane Tech Pte. Ltd.", p.company.trim()));
+    }
+    // Website and privacy links point to the client's homepage: RustDesk's
+    // privacy statement covers RustDesk's services, not a self-hosted
+    // server. "Powered by RustDesk" keeps linking to rustdesk.com.
+    let homepage = p.homepage.trim();
+    if !homepage.is_empty() {
+        let h = escape_dart(homepage);
+        for (file, find) in [
+            (SETTINGS_DART, "launchUrlString('https://rustdesk.com/privacy.html');"),
+            (SETTINGS_DART, "launchUrlString('https://rustdesk.com');"),
+            (MOBILE_SETTINGS_DART, "launchUrlString('https://rustdesk.com/privacy.html')"),
+        ] {
+            ops.push(op(file, find, find.replace(
+                if find.contains("privacy") { "https://rustdesk.com/privacy.html" } else { "https://rustdesk.com" },
+                &h,
+            )));
+        }
+        for (file, find) in [
+            (INSTALL_DART, "'https://rustdesk.com/privacy.html'"),
+            (MOBILE_SETTINGS_DART, "const url = 'https://rustdesk.com/';"),
+        ] {
+            let mut o = op(file, find, find.replace(
+                if find.contains("privacy") { "https://rustdesk.com/privacy.html" } else { "https://rustdesk.com/" },
+                &h,
+            ));
+            o.all = true;
+            ops.push(o);
+        }
     }
     // Android: own application ID (installs next to the official app) and
     // launcher labels. The Kotlin namespace stays com.carriez.flutter_hbb.
@@ -265,7 +300,17 @@ pub fn apply_ops(root: &Path, ops: &[PatchOp]) -> Result<Vec<PatchResult>> {
         let content = &mut files.iter_mut().find(|(p, _)| *p == path).unwrap().1;
         // Ed25519 signatures are deterministic, so re-running with the same
         // profile and key produces the very same replacement text.
-        let outcome = match content.matches(o.find.as_str()).count() {
+        let found = content.matches(o.find.as_str()).count();
+        if o.all && found > 0 {
+            *content = content.replace(o.find.as_str(), &o.replace);
+            results.push(PatchResult {
+                file: o.file.clone(),
+                find: o.find.clone(),
+                outcome: PatchOutcome::Applied,
+            });
+            continue;
+        }
+        let outcome = match found {
             _ if content.contains(o.replace.as_str()) => PatchOutcome::AlreadyApplied,
             // A second embedded config would stack on the first one.
             _ if o.replace.contains(EMBED_MARKER) && content.contains(EMBED_MARKER) => {
@@ -395,6 +440,28 @@ mod tests {
         assert!(!common.contains(UPSTREAM_CUSTOM_CLIENT_KEY));
         // Patching again with another one-time key must not stack configs.
         assert!(matches!(patch_source(&dir, &plan), Err(Error::PatchAnchor { .. })));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn homepage_links() {
+        let dir = fake_tree();
+        std::fs::create_dir_all(dir.join("flutter/lib/desktop/pages")).unwrap();
+        std::fs::write(
+            dir.join(INSTALL_DART),
+            "a('https://rustdesk.com/privacy.html'); b('https://rustdesk.com/privacy.html');",
+        )
+        .unwrap();
+        let profile = ClientProfile {
+            app_name: "AcmeDesk".into(),
+            host: "h".into(),
+            homepage: "https://acme.example/$x".into(),
+            ..Default::default()
+        };
+        let key = BuilderKey::generate();
+        patch_source(&dir, &PatchPlan { profile: &profile, builder_key: Some(&key) }).unwrap();
+        let t = std::fs::read_to_string(dir.join(INSTALL_DART)).unwrap();
+        assert_eq!(t, r"a('https://acme.example/\$x'); b('https://acme.example/\$x');");
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -180,6 +180,13 @@ ins Profil.
   `id_ed25519.pub` im Datenverzeichnis des Servers.
 - Den Builder-Signaturschlüssel geheim halten: Wer ihn hat, kann jeden damit
   gebauten Client umkonfigurieren.
+- Ohne Builder-Schlüssel wird die eingebettete Konfiguration mit einem
+  Einmalschlüssel signiert: Der Client funktioniert genauso, lässt sich aber
+  später nicht per `custom.txt` umkonfigurieren.
+- Der Firmenname darf keine Anführungszeichen, Backslashes und keines der
+  Zeichen `` ` $ % & | < > ^ ; `` enthalten; Homepage und Quelltext-URL müssen
+  http(s)-URLs sein. Diese Werte landen in Paketskripten, Installern und
+  Programm-Metadaten.
 
 ## Lizenz
 

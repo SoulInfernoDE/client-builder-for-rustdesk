@@ -18,6 +18,8 @@ use crate::{Error, Result};
 const LANG_DIR: &str = "src/lang";
 const BRAND: &str = "RustDesk";
 const EN_END: &str = "].iter().cloned().collect();";
+/// Attribution texts that keep naming RustDesk ("Powered by RustDesk").
+const KEEP_KEYS: &[&str] = &["powered_by_me"];
 
 /// Byte ranges of key and value of a catalog line `("key", "value"),`.
 struct Entry {
@@ -61,7 +63,10 @@ fn brand_values(text: &str, app: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         match parse_entry(line) {
-            Some(e) if line[e.value.0..e.value.1].contains(BRAND) => {
+            Some(e)
+                if line[e.value.0..e.value.1].contains(BRAND)
+                    && !KEEP_KEYS.contains(&&line[e.key.0..e.key.1]) =>
+            {
                 out.push_str(&line[..e.value.0]);
                 out.push_str(&line[e.value.0..e.value.1].replace(BRAND, app));
                 out.push_str(&line[e.value.1..]);
@@ -193,6 +198,12 @@ mod tests {
         assert_eq!(&l[e.key.0..e.key.1], "About RustDesk");
         assert_eq!(&l[e.value.0..e.value.1], r#"Über \"RustDesk\""#);
         assert!(parse_entry("use std::x;").is_none());
+    }
+
+    #[test]
+    fn attribution_is_kept() {
+        let t = "        (\"powered_by_me\", \"Powered by RustDesk\"),\n";
+        assert_eq!(brand_values(t, "AcmeDesk"), t);
     }
 
     #[test]

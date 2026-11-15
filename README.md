@@ -168,6 +168,12 @@ as preset passwords into a profile for a client you hand out.
   directory.
 - Keep the builder signing key private: whoever has it can reconfigure every
   client built with it.
+- Without a builder key the embedded configuration is signed with a one-time
+  key: the client works the same, but cannot be re-configured with a
+  `custom.txt` later.
+- The company name must not contain quotes, backslashes or the characters
+  `` ` $ % & | < > ^ ; ``; homepage and source URL must be http(s) URLs. These
+  values end up in package scripts, installers and program metadata.
 
 ## Licence
 
