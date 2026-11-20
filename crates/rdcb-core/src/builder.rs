@@ -400,7 +400,7 @@ impl RemoteShell {
             RemoteShell::PowerShell => format!(
                 "New-Item -ItemType Directory -Force -Path {q} | Out-Null; \
                  icacls {q} /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' \
-                 \"$($env:USERDOMAIN)\\$($env:USERNAME):(OI)(CI)F\" | Out-Null"
+                 \"*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):(OI)(CI)F\" | Out-Null"
             ),
         })
     }
