@@ -109,8 +109,11 @@ the work directory (default `/opt/rdcb`).
 | Linux `.deb` (x86_64, Flutter UI) | `builders/linux/build-deb.sh` | Ubuntu 22.04/24.04, root, ~40 GB disk, 16 GB RAM recommended |
 | Windows installer `.exe` and `.msi` (x64, Flutter UI) | `builders/windows/build-exe.ps1` | Windows 10/11 x64, administrator, ~60 GB disk; installs Visual Studio Build Tools, LLVM, Rust, Python and Git with winget |
 | Android `.apk` (arm64, Flutter UI) | `builders/android/build-apk.sh` | same Linux build host as for `.deb`, ~25 GB more disk; downloads Android SDK, NDK and JDK |
+| macOS `.dmg` (architecture of the build host, Flutter UI) | `builders/macos/build-dmg.sh` | macOS with Xcode and Homebrew, normal user, ~60 GB disk; the app is signed ad hoc (no Developer ID) |
 
-Choose the target with `--target linux|windows|android` (CLI) or in the app.
+Choose the target with `--target linux|windows|android|macos` (CLI) or in the
+app. The Windows packages include upstream's optional virtual display and
+printer drivers when their checksums match.
 The Android app gets its own application ID (profile field `app-id`, also
 the macOS bundle ID, default `com.<name>.client`) and is signed with the build host's Android debug
 key (`~/.android/debug.keystore`); keep that file to publish updates. Each
