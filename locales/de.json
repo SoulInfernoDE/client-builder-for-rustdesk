@@ -159,5 +159,7 @@
   "step.msi": "MSI-Paket bauen",
   "step.android_sdk": "Android-SDK und -NDK vorbereiten",
   "ui.out.build.target_android": "Android (APK, arm64)",
-  "ui.field.android_id": "Android-Anwendungs-ID (optional)"
+  "ui.field.android_id": "Android-Anwendungs-ID (optional)",
+  "step.drivers": "Treiber für virtuelle Bildschirme und Drucker hinzufügen",
+  "step.portable": "Installationsprogramm verpacken"
 }

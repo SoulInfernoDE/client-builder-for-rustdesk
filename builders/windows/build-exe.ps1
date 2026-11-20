@@ -252,17 +252,97 @@ New-Item -ItemType Directory -Force -Path $shim | Out-Null
 Set-Content -Path (Join-Path $shim 'python3.cmd') -Value "@`"$python`" %*" -Encoding ascii
 $env:Path = "$shim;$env:Path"
 Run py -3.12 -m pip install -q -r libs/portable/requirements.txt
-Run py -3.12 ./build.py --portable --flutter --hwcodec --vram
+# Without packing: the drivers go into the program folder first.
+Run py -3.12 ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+$release = 'flutter\build\windows\x64\runner\Release'
+
+Step 'drivers'
+# Optional drivers that upstream ships: the virtual display (usbmmidd_v2) and
+# the RustDesk printer driver. Download URLs come from the upstream workflow;
+# files are checked against pinned or published SHA-256 sums and skipped,
+# with a warning, when they do not match.
+$wf = Get-Content '.github/workflows/flutter-build.yml' -Raw
+$dl = Join-Path $Work 'drivers'
+New-Item -ItemType Directory -Force -Path $dl | Out-Null
+function Fetch($url) {
+  $file = Join-Path $dl ([IO.Path]::GetFileName($url))
+  if (-not (Test-Path $file)) { Invoke-WebRequest $url -OutFile $file }
+  $file
+}
+$UsbmmiddSha256 = '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51'
+$m = [regex]::Match($wf, 'https://\S+/usbmmidd_v2\.zip')
+if ($m.Success) {
+  $zip = Fetch $m.Value
+  if ((Get-FileHash $zip -Algorithm SHA256).Hash -eq $UsbmmiddSha256) {
+    $tmp = Join-Path $dl 'usbmmidd.tmp'
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    Expand-Archive $zip -DestinationPath $tmp
+    $drv = Join-Path $tmp 'usbmmidd_v2'
+    Remove-Item -Recurse -Force (Join-Path $drv 'Win32')
+    Remove-Item -Force (Join-Path $drv 'deviceinstaller64.exe'), (Join-Path $drv 'deviceinstaller.exe'), (Join-Path $drv 'usbmmidd.bat')
+    $target = Join-Path $release 'usbmmidd_v2'
+    if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+    Move-Item $drv $target
+    Remove-Item -Recurse -Force $tmp
+    Say 'virtual display driver added'
+  } else {
+    Say 'WARNING: usbmmidd_v2.zip does not match the pinned checksum; virtual display driver skipped'
+    Remove-Item -Force $zip
+  }
+} else {
+  Say 'WARNING: no virtual display driver URL in the upstream workflow; skipped'
+}
+$m = [regex]::Match($wf, 'https://\S+/(rustdesk_printer_driver_v[0-9][0-9.\-]*)\.zip')
+if ($m.Success) {
+  $name = $m.Groups[1].Value
+  $base = $m.Value.Substring(0, $m.Value.LastIndexOf('/'))
+  $sums = Get-Content (Fetch "$base/sha256sums")
+  $want = @{}
+  foreach ($line in $sums) {
+    if ($line -match '^([a-fA-F0-9]{64}) \*(\S+)$') { $want[$Matches[2]] = $Matches[1].ToUpper() }
+  }
+  $driverZip = Fetch $m.Value
+  $adapterZip = Fetch "$base/printer_driver_adapter.zip"
+  $ok = ($want["$name.zip"] -eq (Get-FileHash $driverZip -Algorithm SHA256).Hash) -and
+        ($want['printer_driver_adapter.zip'] -eq (Get-FileHash $adapterZip -Algorithm SHA256).Hash)
+  if ($ok) {
+    $tmp = Join-Path $dl 'printer.tmp'
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    Expand-Archive $driverZip -DestinationPath $tmp
+    Expand-Archive $adapterZip -DestinationPath $tmp
+    $drivers = Join-Path $release 'drivers'
+    New-Item -ItemType Directory -Force -Path $drivers | Out-Null
+    $target = Join-Path $drivers 'RustDeskPrinterDriver'
+    if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+    Move-Item (Join-Path $tmp $name) $target
+    Move-Item -Force (Join-Path $tmp 'printer_driver_adapter.dll') $release
+    Remove-Item -Recurse -Force $tmp
+    Say 'printer driver added'
+  } else {
+    Say 'WARNING: printer driver checksums do not match; printer driver skipped'
+    Remove-Item -Force $driverZip, $adapterZip, (Join-Path $dl 'sha256sums')
+  }
+} else {
+  Say 'WARNING: no printer driver URL in the upstream workflow; skipped'
+}
+
+Step 'portable'
+# Same as build.py's packing step, now with the drivers in the folder.
+Push-Location libs\portable
+try {
+  Run py -3.12 ./generate.py -f "../../$release/" -o . -e "../../$release/rustdesk.exe"
+} finally {
+  Pop-Location
+}
+if (-not (Test-Path 'target\release\rustdesk-portable-packer.exe')) { throw 'portable packer was not built' }
 
 # ---------------------------------------------------------------- package
 Step 'package'
 $prof = Get-Content $ProfilePath -Raw -Encoding UTF8 | ConvertFrom-Json
 $app = "$($prof.'app-name')".Trim()
 $pkg = if ($app -and $app -ne 'RustDesk') { $app.ToLower() } else { 'rustdesk' }
-$exe = Get-ChildItem -Filter 'rustdesk-*-install.exe' | Select-Object -First 1
-if (-not $exe) { throw 'build.py produced no installer exe' }
 $dest = Join-Path $Out "${pkg}_${Tag}_x86_64-install.exe"
-Move-Item $exe.FullName $dest -Force
+Move-Item 'target\release\rustdesk-portable-packer.exe' $dest -Force
 Say "RDCB-ARTIFACT $dest"
 
 Step 'msi'
@@ -273,7 +353,7 @@ $sourceUrl = "$($prof.'source-url')".Trim()
 Native git clean -fdq -- res/msi | Out-Null
 $dist = Join-Path $Work "dist-$Tag"
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
-Copy-Item -Recurse 'flutter\build\windows\x64\runner\Release' $dist
+Copy-Item -Recurse $release $dist
 # preprocess.py looks for <app name>.exe in the dist directory.
 if ($app -ne 'RustDesk') { Rename-Item (Join-Path $dist 'rustdesk.exe') "$app.exe" }
 $nuget = Join-Path $Work 'tools\nuget.exe'

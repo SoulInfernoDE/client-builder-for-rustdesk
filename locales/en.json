@@ -159,5 +159,7 @@
   "step.msi": "building the MSI package",
   "step.android_sdk": "preparing the Android SDK and NDK",
   "ui.out.build.target_android": "Android (APK, arm64)",
-  "ui.field.android_id": "Android application ID (optional)"
+  "ui.field.android_id": "Android application ID (optional)",
+  "step.drivers": "adding the virtual display and printer drivers",
+  "step.portable": "packing the installer program"
 }
