@@ -27,6 +27,7 @@ pub const TARGETS: &[(&str, &str)] = &[
     ("linux", "builders/linux/build-deb.sh"),
     ("windows", "builders/windows/build-exe.ps1"),
     ("android", "builders/android/build-apk.sh"),
+    ("macos", "builders/macos/build-dmg.sh"),
 ];
 
 /// Recipe path for a target name.
@@ -340,9 +341,14 @@ impl RemoteShell {
         }
     }
 
-    fn work_dir(self, configured: &str) -> String {
+    /// Work directory on the build host. macOS recipes run as a normal user
+    /// (Homebrew refuses root), so their default is `rdcb` in the home.
+    fn work_dir(self, configured: &str, recipe: &Path) -> String {
+        let default = configured == default_remote_dir();
+        let macos = recipe.file_name().is_some_and(|n| n == "build-dmg.sh");
         match self {
-            RemoteShell::PowerShell if configured == default_remote_dir() => "C:/rdcb".into(),
+            RemoteShell::PowerShell if default => "C:/rdcb".into(),
+            RemoteShell::Posix if default && macos => "rdcb".into(),
             _ => configured.trim_end_matches('/').to_owned(),
         }
     }
@@ -435,12 +441,17 @@ impl RemoteShell {
                         r = sh_quote(recipe), k = sh_quote(key))),
                     ("start.sh", format!(
                         "#!/bin/bash\nmkdir {j}/started.lock 2>/dev/null || exec bash {j}/follow.sh 0\n\
-                         setsid nohup bash {j}/runner.sh > {j}/job.log 2>&1 < /dev/null &\n\
+                         if command -v setsid >/dev/null; then detach=setsid; else detach=; fi\n\
+                         $detach nohup bash {j}/runner.sh > {j}/job.log 2>&1 < /dev/null &\n\
                          echo $! > {j}/runner.pid\nexec bash {j}/follow.sh 0\n")),
                     ("follow.sh", format!(
                         "#!/bin/bash\nskip=${{1:-0}}\n\
                          for i in $(seq 120); do [ -s {j}/runner.pid ] && [ -f {j}/job.log ] && break; sleep 1; done\n\
-                         tail -n +$((skip + 1)) --pid=\"$(cat {j}/runner.pid)\" -f {j}/job.log\n\
+                         pid=$(cat {j}/runner.pid)\n\
+                         tail -n +$((skip + 1)) -f {j}/job.log &\n\
+                         tp=$!\n\
+                         while kill -0 \"$pid\" 2>/dev/null; do sleep 2; done\n\
+                         sleep 2; kill \"$tp\" 2>/dev/null; wait \"$tp\" 2>/dev/null\n\
                          code=$(grep -a '^RDCB-EXIT ' {j}/job.log | tail -n 1 | cut -d' ' -f2)\n\
                          [ -n \"$code\" ] || {{ echo 'RDCB-EXIT 1'; exit 1; }}\nexit \"$code\"\n")),
                 ]
@@ -563,7 +574,7 @@ fn run_ssh(
     on_event: &dyn Fn(BuildEvent),
 ) -> Result<(bool, Vec<PathBuf>)> {
     let shell = RemoteShell::for_recipe(&req.recipe);
-    let work = shell.work_dir(remote_dir);
+    let work = shell.work_dir(remote_dir, &req.recipe);
     let job_id = format!("{:016x}", rand::random::<u64>());
     let remote_job = format!("{work}/jobs/{job_id}");
     let local_job = req.output_dir.join(format!(".job-{job_id}"));
@@ -719,8 +730,11 @@ mod tests {
         let ps = RemoteShell::for_recipe(Path::new("b/build-exe.ps1"));
         assert_eq!(ps, RemoteShell::PowerShell);
         assert_eq!(RemoteShell::for_recipe(Path::new("x.sh")), RemoteShell::Posix);
-        assert_eq!(ps.work_dir("/opt/rdcb"), "C:/rdcb");
-        assert_eq!(ps.work_dir("D:/build/"), "D:/build/".trim_end_matches('/'));
+        assert_eq!(ps.work_dir("/opt/rdcb", Path::new("x.ps1")), "C:/rdcb");
+        assert_eq!(ps.work_dir("D:/build/", Path::new("x.ps1")), "D:/build");
+        let mac = Path::new("builders/macos/build-dmg.sh");
+        assert_eq!(RemoteShell::Posix.work_dir("/opt/rdcb", mac), "rdcb");
+        assert_eq!(RemoteShell::Posix.work_dir("/opt/rdcb", Path::new("build-deb.sh")), "/opt/rdcb");
         assert_eq!(ps.quote("it's"), "'it''s'");
         let decode = |cmd: &str| {
             let b64 = cmd.rsplit(' ').next().unwrap();

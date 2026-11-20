@@ -111,8 +111,8 @@ the work directory (default `/opt/rdcb`).
 | Android `.apk` (arm64, Flutter UI) | `builders/android/build-apk.sh` | same Linux build host as for `.deb`, ~25 GB more disk; downloads Android SDK, NDK and JDK |
 
 Choose the target with `--target linux|windows|android` (CLI) or in the app.
-The Android app gets its own application ID (profile field `android-id`,
-default `com.<name>.client`) and is signed with the build host's Android debug
+The Android app gets its own application ID (profile field `app-id`, also
+the macOS bundle ID, default `com.<name>.client`) and is signed with the build host's Android debug
 key (`~/.android/debug.keystore`); keep that file to publish updates. Each
 build also writes the source archive of the client
 (`<name>_<version>_source.tar.gz` or `.zip`).

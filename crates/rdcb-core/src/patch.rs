@@ -35,6 +35,8 @@ const SETTINGS_DART: &str = "flutter/lib/desktop/pages/desktop_setting_page.dart
 const RUNNER_RC: &str = "flutter/windows/runner/Runner.rc";
 const INSTALL_DART: &str = "flutter/lib/desktop/pages/install_page.dart";
 const MOBILE_SETTINGS_DART: &str = "flutter/lib/mobile/pages/settings_page.dart";
+const MACOS_XCCONFIG: &str = "flutter/macos/Runner/Configs/AppInfo.xcconfig";
+const BUILD_PY: &str = "build.py";
 const ANDROID_GRADLE: &str = "flutter/android/app/build.gradle";
 const ANDROID_MANIFEST: &str = "flutter/android/app/src/main/AndroidManifest.xml";
 
@@ -263,10 +265,19 @@ fn brand_ops(p: &ClientProfile) -> Vec<PatchOp> {
             ops.push(o);
         }
     }
+    // macOS: app bundle name, bundle ID and the copyright line of the app.
+    // In .xcconfig files "//" starts a comment, so URLs use the "/$()/" idiom.
+    let xc = |v: &str| v.replace("//", "/$()/");
+    ops.push(op(MACOS_XCCONFIG, "PRODUCT_NAME = RustDesk", format!("PRODUCT_NAME = {app}")));
+    ops.push(op(MACOS_XCCONFIG, "PRODUCT_BUNDLE_IDENTIFIER = com.carriez.flutterHbb",
+        format!("PRODUCT_BUNDLE_IDENTIFIER = {}", p.effective_app_id())));
+    ops.push(op(MACOS_XCCONFIG, "All rights reserved.", format!("All rights reserved. {}.", xc(&notice))));
+    ops.push(op(BUILD_PY, "./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/",
+        format!("./build/macos/Build/Products/Release/{app}.app/Contents/MacOS/")));
     // Android: own application ID (installs next to the official app) and
     // launcher labels. The Kotlin namespace stays com.carriez.flutter_hbb.
     ops.push(op(ANDROID_GRADLE, r#"applicationId "com.carriez.flutter_hbb""#,
-        format!(r#"applicationId "{}""#, p.effective_android_id())));
+        format!(r#"applicationId "{}""#, p.effective_app_id())));
     ops.push(op(ANDROID_MANIFEST, r#"android:label="RustDesk""#,
         format!(r#"android:label="{}""#, escape_xml(app))));
     ops.push(op(ANDROID_MANIFEST, r#"android:label="RustDesk Input""#,

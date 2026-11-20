@@ -118,7 +118,7 @@
   "ui.out.custom.save": "Signierte custom.txt speichern …",
   "ui.out.custom.saved": "custom.txt in {path} gespeichert. Neben das Client-Programm legen.",
   "ui.out.build.title": "Client bauen",
-  "ui.out.build.hint": "Kompiliert RustDesk mit deinen Einstellungen aus dem Quellcode. Der erste Build lädt und kompiliert viel und dauert lange; spätere Builds nutzen den Cache. Linux (.deb) und Android (.apk) werden auf einem Linux-Host gebaut, Windows (.exe und .msi) auf einem Windows-Host; per SSH muss der Build-Host zum Ziel passen.",
+  "ui.out.build.hint": "Kompiliert RustDesk mit deinen Einstellungen aus dem Quellcode. Der erste Build lädt und kompiliert viel und dauert lange; spätere Builds nutzen den Cache. Linux (.deb) und Android (.apk) werden auf einem Linux-Host gebaut, Windows (.exe und .msi) auf einem Windows-Host und macOS (.dmg) auf einem Mac mit Xcode; per SSH muss der Build-Host zum Ziel passen.",
   "ui.out.build.backend": "Bauen auf",
   "ui.out.build.local": "diesem Computer",
   "ui.out.build.ssh": "einem Build-Host per SSH",
@@ -159,7 +159,8 @@
   "step.msi": "MSI-Paket bauen",
   "step.android_sdk": "Android-SDK und -NDK vorbereiten",
   "ui.out.build.target_android": "Android (APK, arm64)",
-  "ui.field.android_id": "Android-Anwendungs-ID (optional)",
   "step.drivers": "Treiber für virtuelle Bildschirme und Drucker hinzufügen",
-  "step.portable": "Installationsprogramm verpacken"
+  "step.portable": "Installationsprogramm verpacken",
+  "ui.field.app_id": "Anwendungs-ID für Android und macOS (optional)",
+  "ui.out.build.target_macos": "macOS (.dmg, Architektur des Build-Hosts)"
 }

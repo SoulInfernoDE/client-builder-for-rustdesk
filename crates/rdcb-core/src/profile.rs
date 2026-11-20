@@ -41,16 +41,18 @@ pub struct ClientProfile {
     /// Where users get the source of the built client (AGPL sections 6, 13);
     /// shown in the about dialog.
     pub source_url: String,
-    /// Android application ID; derived from the app name when empty.
-    pub android_id: String,
+    /// Application ID: Android application ID and macOS bundle ID; derived
+    /// from the app name when empty. Accepts the former key `android-id`.
+    #[serde(alias = "android-id")]
+    pub app_id: String,
 }
 
 impl ClientProfile {
     /// Checks the fields that every output format needs.
     pub fn validate(&self) -> Result<()> {
         validate_app_name(self.app_name.trim())?;
-        if !self.android_id.trim().is_empty() {
-            validate_android_id(self.android_id.trim())?;
+        if !self.app_id.trim().is_empty() {
+            validate_app_id(self.app_id.trim())?;
         }
         validate_text("company", self.company.trim())?;
         validate_url("homepage", self.homepage.trim())?;
@@ -90,11 +92,11 @@ impl ClientProfile {
         }
     }
 
-    /// Android application ID: the configured one, otherwise derived from the
+    /// Application ID (Android, macOS): the configured one, otherwise derived from the
     /// package name (`com.<name>.client`, invalid characters replaced).
-    pub fn effective_android_id(&self) -> String {
-        if !self.android_id.trim().is_empty() {
-            return self.android_id.trim().to_owned();
+    pub fn effective_app_id(&self) -> String {
+        if !self.app_id.trim().is_empty() {
+            return self.app_id.trim().to_owned();
         }
         let mut seg: String = self
             .package_name()
@@ -168,9 +170,9 @@ pub fn validate_url(field: &str, v: &str) -> Result<()> {
     }
 }
 
-/// Android application ID: at least two dot-separated segments, each starting
+/// Application ID (Android/macOS): at least two dot-separated segments, each starting
 /// with a letter and containing letters, digits or `_`.
-pub fn validate_android_id(id: &str) -> Result<()> {
+pub fn validate_app_id(id: &str) -> Result<()> {
     let segs: Vec<&str> = id.split('.').collect();
     let ok = segs.len() >= 2
         && segs.iter().all(|s| {
@@ -180,7 +182,7 @@ pub fn validate_android_id(id: &str) -> Result<()> {
     if ok {
         Ok(())
     } else {
-        Err(Error::InvalidProfile(format!("android id {id:?}: use e.g. com.example.desk")))
+        Err(Error::InvalidProfile(format!("app id {id:?}: use e.g. com.example.desk")))
     }
 }
 
@@ -242,12 +244,12 @@ mod tests {
         let p = ClientProfile { app_name: "AcmeDesk".into(), ..Default::default() };
         assert_eq!(p.package_name(), "acmedesk");
         assert_eq!(ClientProfile::default().package_name(), "rustdesk");
-        assert_eq!(p.effective_android_id(), "com.acmedesk.client");
+        assert_eq!(p.effective_app_id(), "com.acmedesk.client");
         let q = ClientProfile { app_name: "9-Desk".into(), ..Default::default() };
-        assert_eq!(q.effective_android_id(), "com.a9_desk.client");
-        assert!(validate_android_id("com.example.desk").is_ok());
-        assert!(validate_android_id("com.1x").is_err());
-        assert!(validate_android_id("single").is_err());
+        assert_eq!(q.effective_app_id(), "com.a9_desk.client");
+        assert!(validate_app_id("com.example.desk").is_ok());
+        assert!(validate_app_id("com.1x").is_err());
+        assert!(validate_app_id("single").is_err());
         assert!(validate_text("company", "Müller GmbH & Co").is_err());
         assert!(validate_text("company", "Müller GmbH (Ost)").is_ok());
         assert!(validate_text("company", "a\nb").is_err());

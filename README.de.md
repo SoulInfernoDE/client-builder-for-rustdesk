@@ -119,7 +119,8 @@ Arbeitsverzeichnis (Standard `/opt/rdcb`).
 | Android `.apk` (arm64, Flutter-Oberfläche) | `builders/android/build-apk.sh` | derselbe Linux-Build-Host wie für `.deb`, ~25 GB mehr Platte; lädt Android-SDK, -NDK und JDK |
 
 Das Ziel wählst du mit `--target linux|windows|android` (CLI) oder in der App.
-Die Android-App bekommt eine eigene Anwendungs-ID (Profilfeld `android-id`,
+Die Android-App bekommt eine eigene Anwendungs-ID (Profilfeld `app-id`, zugleich
+die macOS-Bundle-ID,
 Standard `com.<name>.client`) und wird mit dem Android-Debug-Schlüssel des
 Build-Hosts signiert (`~/.android/debug.keystore`); diese Datei aufbewahren, um
 Updates veröffentlichen zu können. Jeder

@@ -14,5 +14,5 @@
   "company": "Acme Ltd",
   "homepage": "https://acme.example",
   "source-url": "https://acme.example/source",
-  "android-id": "com.acme.desk"
+  "app-id": "com.acme.desk"
 }
