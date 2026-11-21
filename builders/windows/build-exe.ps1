@@ -185,7 +185,16 @@ function Install-Flutter($version) {
   $dir = Join-Path $Work "flutter-$version"
   if (-not (Test-Path (Join-Path $dir 'bin\flutter.bat'))) {
     $zip = Join-Path $Work "flutter-$version.zip"
-    Invoke-WebRequest "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_$version-stable.zip" -OutFile $zip
+    $archive = "stable/windows/flutter_windows_$version-stable.zip"
+    Invoke-WebRequest "https://storage.googleapis.com/flutter_infra_release/releases/$archive" -OutFile $zip
+    # Verify against the SHA256 in Flutter's release index.
+    $index = Invoke-RestMethod 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json'
+    $expected = ($index.releases | Where-Object { $_.archive -eq $archive } | Select-Object -First 1).sha256
+    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if (-not $expected -or $actual -ne $expected) {
+      Remove-Item -Force $zip
+      throw "checksum mismatch for $archive"
+    }
     $tmp = "$dir.tmp"
     if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
     Expand-Archive $zip -DestinationPath $tmp
@@ -228,6 +237,12 @@ $engineDir = Join-Path $Flutter 'bin\cache\artifacts\engine\windows-x64-release'
 $engineStamp = Join-Path $engineDir '.rdcb-engine'
 if (-not (Test-Path $engineStamp)) {
   Invoke-WebRequest 'https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip' -OutFile $engineZip
+  # The "main" release asset is mutable: pin the reviewed build (2024-12-01).
+  $engineSha = 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e'
+  if ((Get-FileHash $engineZip -Algorithm SHA256).Hash.ToLower() -ne $engineSha) {
+    Remove-Item -Force $engineZip
+    throw 'checksum mismatch for the RustDesk Flutter engine (upstream changed it; review and update the pin)'
+  }
   $tmp = Join-Path $Work 'engine.tmp'
   if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
   Expand-Archive $engineZip -DestinationPath $tmp
@@ -358,7 +373,14 @@ Copy-Item -Recurse $release $dist
 if ($app -ne 'RustDesk') { Rename-Item (Join-Path $dist 'rustdesk.exe') "$app.exe" }
 $nuget = Join-Path $Work 'tools\nuget.exe'
 if (-not (Test-Path $nuget)) {
-  Invoke-WebRequest 'https://dist.nuget.org/win-x86-commandline/latest/nuget.exe' -OutFile $nuget
+  New-Item -ItemType Directory -Force (Split-Path $nuget) | Out-Null
+  Invoke-WebRequest 'https://dist.nuget.org/win-x86-commandline/v7.9.0/nuget.exe' -OutFile $nuget
+  $sig = Get-AuthenticodeSignature $nuget
+  if ((Get-FileHash $nuget -Algorithm SHA256).Hash.ToLower() -ne '992d70cac5b06c38efec91806caba64cdcc07e6d963a0959dbbbaf264d33b800' -or
+      $sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+    Remove-Item -Force $nuget
+    throw 'nuget.exe failed the checksum or signature check'
+  }
 }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $msbuild = (Native $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1).Trim()

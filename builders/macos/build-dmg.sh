@@ -33,6 +33,7 @@ mkdir -p "$RDCB_WORK" "$RDCB_OUT"
 RDCB_WORK="$(cd "$RDCB_WORK" && pwd)"
 RDCB_OUT="$(cd "$RDCB_OUT" && pwd)"
 RDCB_PROFILE="$(abspath "$RDCB_PROFILE")"
+RECIPE="$(abspath "$0")"
 [[ -n "${RDCB_KEYFILE:-}" ]] && RDCB_KEYFILE="$(abspath "$RDCB_KEYFILE")"
 
 step() { echo "RDCB-STEP $*"; }
@@ -162,16 +163,39 @@ done
 
 step rust
 if ! command -v rustup >/dev/null; then
-  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+  # Pinned rustup-init checked against its SHA256 instead of piping the
+  # installer script from the internet into a shell.
+  RUSTUP_VERSION=1.29.3
+  if [[ "$ARCH" == aarch64 ]]; then
+    RUSTUP_SHA256=63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f
+  else
+    RUSTUP_SHA256=bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429
+  fi
+  RUSTUP_TMP="$(mktemp -d)"
+  curl -fsSL -o "$RUSTUP_TMP/rustup-init" \
+    "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$TARGET/rustup-init"
+  echo "$RUSTUP_SHA256  $RUSTUP_TMP/rustup-init" | shasum -a 256 -c -
+  chmod 755 "$RUSTUP_TMP/rustup-init"
+  "$RUSTUP_TMP/rustup-init" -y --profile minimal --default-toolchain none
+  rm -rf "$RUSTUP_TMP"
 fi
 rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt -t "$TARGET"
 export RUSTUP_TOOLCHAIN="$RUST_VERSION"
+
+flutter_sha256() { # flutter_sha256 <os> <archive>: SHA256 from Flutter's release index
+  curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/releases_$1.json" |
+    python3 -I -c 'import json, sys
+a = sys.argv[1]
+print(next(r["sha256"] for r in json.load(sys.stdin)["releases"] if r["archive"] == a))' "$2"
+}
 
 install_flutter() { # install_flutter <version> -> prints SDK path
   local dir="$RDCB_WORK/flutter-$1"
   if [[ ! -x "$dir/bin/flutter" ]]; then
     local zip="$RDCB_WORK/flutter-$1.zip"
-    curl -fsSL -o "$zip" "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos${FLUTTER_ZIP_ARCH}_$1-stable.zip"
+    local archive="stable/macos/flutter_macos${FLUTTER_ZIP_ARCH}_$1-stable.zip"
+    curl -fsSL -o "$zip" "https://storage.googleapis.com/flutter_infra_release/releases/$archive"
+    echo "$(flutter_sha256 macos "$archive")  $zip" | shasum -a 256 -c - >&2
     rm -rf "$dir.tmp" && mkdir -p "$dir.tmp"
     unzip -q "$zip" -d "$dir.tmp" && mv "$dir.tmp/flutter" "$dir" && rm -rf "$dir.tmp" "$zip"
     git config --global --add safe.directory "$dir"
@@ -312,7 +336,7 @@ STAGE="$(mktemp -d)"
   git -C "$SRC" diff
   git -C "$SRC" submodule foreach --recursive --quiet 'git diff --src-prefix="a/$displaypath/" --dst-prefix="b/$displaypath/"'
 } > "$STAGE/patches.diff"
-cp "$0" "$STAGE/build-recipe.sh"
+cp "$RECIPE" "$STAGE/build-recipe.sh"
 git -C "$SRC" ls-files --recurse-submodules -z |
   tar -C "$SRC" --null -T - -s "|^|$SRCNAME/|" -cf "$STAGE/tree.tar"
 tar -C "$STAGE" -s "|^|$SRCNAME/|" -rf "$STAGE/tree.tar" SOURCE-INFO.txt patches.diff build-recipe.sh

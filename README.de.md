@@ -129,6 +129,15 @@ diese Datei aufbewahren, um Updates veröffentlichen zu können. Jeder
 Build schreibt außerdem das Quelltext-Archiv des Clients
 (`<Name>_<Version>_source.tar.gz` bzw. `.zip`).
 
+Unter macOS registriert der Client ein eigenes URL-Schema (`<name>://`) und eine
+eigene Bundle-ID. Bekannte Einschränkung: In Tests unter macOS 26 erreichte das
+Fenster der ad hoc signierten App einen Rendezvous-Server im lokalen Netz auch
+dann nicht, wenn der Zugriff auf „Lokales Netzwerk“ erlaubt war (ihr
+Hintergrunddienst schon); Server im Internet sind nicht betroffen. Mit einer
+Developer-ID-Signatur sollte das nicht auftreten. Jeder Download, aus dem ein
+Rezept Werkzeuge installiert, wird gegen eine fest hinterlegte oder offiziell
+veröffentlichte Prüfsumme geprüft.
+
 Das Rezept liest die Werkzeugversionen (Rust, Flutter, vcpkg,
 flutter_rust_bridge) aus den Workflows der jeweils gebauten RustDesk-Version
 und folgt Upstream damit automatisch. Bitte eine eigene VM oder einen eigenen
@@ -150,10 +159,10 @@ oder den Pfad mit `--rdcb-bin` angeben.
 
 ## Umbenennung
 
-Mit einem Programmnamen (zum Beispiel `AcmeDesk`) wird der Client einheitlich
+Mit einem Programmnamen (zum Beispiel `TestDesk`) wird der Client einheitlich
 umbenannt. RustDesk leitet Paket, Programm, systemd-Dienst,
 Einstellungsordner und URL-Schema zur Laufzeit aus dem Namen in
-Kleinbuchstaben ab (`acmedesk`). Der Name darf deshalb nur Buchstaben,
+Kleinbuchstaben ab (`testdesk`). Der Name darf deshalb nur Buchstaben,
 Ziffern, `-`, `.` und `+` enthalten, keine Leerzeichen. Clients mit eigenem
 Namen überspringen außerdem die Update-Prüfung von RustDesk; der Builder
 erzwingt das zusätzlich über die Optionen `enable-check-update` und

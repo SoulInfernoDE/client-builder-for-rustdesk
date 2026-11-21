@@ -203,14 +203,14 @@ mod tests {
     #[test]
     fn attribution_is_kept() {
         let t = "        (\"powered_by_me\", \"Powered by RustDesk\"),\n";
-        assert_eq!(brand_values(t, "AcmeDesk"), t);
+        assert_eq!(brand_values(t, "TestDesk"), t);
     }
 
     #[test]
     fn values_only() {
         let t = "        (\"About RustDesk\", \"Über RustDesk\"),\n        (\"x\", \"y\"),\n";
-        let b = brand_values(t, "AcmeDesk");
-        assert_eq!(b, "        (\"About RustDesk\", \"Über AcmeDesk\"),\n        (\"x\", \"y\"),\n");
+        let b = brand_values(t, "TestDesk");
+        assert_eq!(b, "        (\"About RustDesk\", \"Über TestDesk\"),\n        (\"x\", \"y\"),\n");
     }
 
     #[test]
@@ -228,15 +228,15 @@ mod tests {
         std::fs::write(dir.join("de.rs"), wrap("        (\"About RustDesk\", \"Über RustDesk\"),\n")).unwrap();
         std::fs::write(dir.join("mod.rs"), "RustDesk").unwrap();
 
-        let r = brand_lang_files(&root, "AcmeDesk").unwrap();
+        let r = brand_lang_files(&root, "TestDesk").unwrap();
         assert!(r.iter().all(|x| x.outcome == PatchOutcome::Applied), "{r:?}");
         let en = std::fs::read_to_string(dir.join("en.rs")).unwrap();
-        assert!(en.contains("(\"About RustDesk\", \"About AcmeDesk\"),\n    ].iter()"), "{en}");
+        assert!(en.contains("(\"About RustDesk\", \"About TestDesk\"),\n    ].iter()"), "{en}");
         let de = std::fs::read_to_string(dir.join("de.rs")).unwrap();
-        assert!(de.contains("Über AcmeDesk"));
+        assert!(de.contains("Über TestDesk"));
         assert_eq!(std::fs::read_to_string(dir.join("mod.rs")).unwrap(), "RustDesk");
         // Idempotent.
-        let r2 = brand_lang_files(&root, "AcmeDesk").unwrap();
+        let r2 = brand_lang_files(&root, "TestDesk").unwrap();
         assert!(r2.iter().all(|x| x.outcome == PatchOutcome::AlreadyApplied));
         std::fs::remove_dir_all(root).ok();
     }

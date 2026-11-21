@@ -30,8 +30,8 @@ for lang in en de; do
   import -window root -crop 1040x780+0+0 +repage "$OUT/$lang-server.png"
 
   click 162 92
-  typein 265 186 "AcmeDesk"
-  typein 773 319 "Acme Ltd"
+  typein 265 186 "TestDesk"
+  typein 773 319 "Test Ltd"
   typein 519 630 "enable-lan-discovery=Y"
   import -window root -crop 1040x780+0+0 +repage "$OUT/$lang-client.png"
 

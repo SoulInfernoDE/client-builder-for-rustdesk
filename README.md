@@ -120,6 +120,14 @@ key (`~/.android/debug.keystore`); keep that file to publish updates. Each
 build also writes the source archive of the client
 (`<name>_<version>_source.tar.gz` or `.zip`).
 
+On macOS the client registers its own URL scheme (`<name>://`) and bundle ID.
+Known limitation: in tests on macOS 26 the ad-hoc signed app window could not
+reach a rendezvous server in the local network even after "Local Network"
+access was allowed (its background service could); servers on the internet
+are not affected. A Developer ID signature is expected to avoid this. Every
+download a recipe installs tools from is checked against a pinned or
+officially published checksum.
+
 The recipe reads the tool versions (Rust, Flutter, vcpkg,
 flutter_rust_bridge) from the workflows of the RustDesk version being built,
 so it follows upstream automatically. Use a dedicated VM or container: the
@@ -140,9 +148,9 @@ host's system. For another system pass a matching binary with
 
 ## Renaming
 
-With an application name (for example `AcmeDesk`) the client is renamed
+With an application name (for example `TestDesk`) the client is renamed
 consistently. RustDesk derives the package, program, systemd unit, settings
-folder and URL scheme from the lower-cased name at runtime (`acmedesk`), so
+folder and URL scheme from the lower-cased name at runtime (`testdesk`), so
 the name may contain only letters, digits, `-`, `.` and `+`, and no spaces.
 Clients with their own name also skip RustDesk's update check, and the
 builder enforces this with the options `enable-check-update` and

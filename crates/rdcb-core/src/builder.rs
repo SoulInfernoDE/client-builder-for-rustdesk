@@ -765,7 +765,7 @@ mod tests {
         let runner = &files.iter().find(|(n, _)| *n == "runner.sh").unwrap().1;
         assert!(runner.contains("export RDCB_TAG='1.5.3'\n") && runner.contains("chmod 755 '/opt/rdcb/jobs/1/rdcb'"));
         assert_eq!(px.job_command("/opt/rdcb/jobs/1", Some(7)), "bash '/opt/rdcb/jobs/1/follow.sh' 7");
-        assert_eq!(remote_file_name(r"C:/rdcb/jobs/1/out\acme_1.5.3_x86_64-install.exe"), Some("acme_1.5.3_x86_64-install.exe"));
+        assert_eq!(remote_file_name(r"C:/rdcb/jobs/1/out\testdesk_1.5.3_x86_64-install.exe"), Some("testdesk_1.5.3_x86_64-install.exe"));
         assert_eq!(remote_file_name("/opt/x/a.deb"), Some("a.deb"));
         assert_eq!(remote_file_name("/opt/x/"), None);
     }

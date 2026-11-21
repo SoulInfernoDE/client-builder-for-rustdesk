@@ -163,7 +163,7 @@ mod tests {
 
     fn profile() -> ClientProfile {
         let mut p = ClientProfile {
-            app_name: "AcmeDesk".into(),
+            app_name: "TestDesk".into(),
             host: "rd.example.org".into(),
             key: "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=".into(),
             ..Default::default()
@@ -178,7 +178,7 @@ mod tests {
         let k = BuilderKey::generate();
         let txt = sign_custom_txt(&profile(), &k).unwrap();
         let v = open_custom_txt(&txt, &k.public_base64()).unwrap();
-        assert_eq!(v["app-name"], "AcmeDesk");
+        assert_eq!(v["app-name"], "TestDesk");
         assert_eq!(v["override-settings"]["custom-rendezvous-server"], "rd.example.org");
         assert_eq!(v["default-settings"]["theme"], "dark");
         assert_eq!(v["conn-type"], "incoming");

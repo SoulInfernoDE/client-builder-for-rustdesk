@@ -1,5 +1,5 @@
 {
-  "app-name": "AcmeDesk",
+  "app-name": "TestDesk",
   "host": "rd.example.org",
   "key": "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=",
   "api": "https://rd.example.org",
@@ -11,8 +11,8 @@
     "enable-lan-discovery": "Y"
   },
   "hard-settings": {},
-  "company": "Acme Ltd",
-  "homepage": "https://acme.example",
-  "source-url": "https://acme.example/source",
-  "app-id": "com.acme.desk"
+  "company": "Test Ltd",
+  "homepage": "https://testdesk.example",
+  "source-url": "https://testdesk.example/source",
+  "app-id": "com.testdesk.client"
 }

@@ -235,16 +235,16 @@ mod tests {
 
     #[test]
     fn app_names() {
-        assert!(validate_app_name("AcmeDesk").is_ok());
-        assert!(validate_app_name("acme-desk.2").is_ok());
+        assert!(validate_app_name("TestDesk").is_ok());
+        assert!(validate_app_name("test-desk.2").is_ok());
         assert!(validate_app_name("").is_ok());
-        assert!(validate_app_name("Acme Desk").is_err());
+        assert!(validate_app_name("Test Desk").is_err());
         assert!(validate_app_name("-x").is_err());
         assert!(validate_app_name("a_b").is_err());
-        let p = ClientProfile { app_name: "AcmeDesk".into(), ..Default::default() };
-        assert_eq!(p.package_name(), "acmedesk");
+        let p = ClientProfile { app_name: "TestDesk".into(), ..Default::default() };
+        assert_eq!(p.package_name(), "testdesk");
         assert_eq!(ClientProfile::default().package_name(), "rustdesk");
-        assert_eq!(p.effective_app_id(), "com.acmedesk.client");
+        assert_eq!(p.effective_app_id(), "com.testdesk.client");
         let q = ClientProfile { app_name: "9-Desk".into(), ..Default::default() };
         assert_eq!(q.effective_app_id(), "com.a9_desk.client");
         assert!(validate_app_id("com.example.desk").is_ok());

@@ -24,6 +24,7 @@ RDCB_OUT="${RDCB_OUT:-$RDCB_WORK/out}"
 RDCB_BIN="${RDCB_BIN:-rdcb}"
 RDCB_REPO="${RDCB_REPO:-https://github.com/rustdesk/rustdesk.git}"
 RDCB_PROFILE="$(realpath "$RDCB_PROFILE")"
+RECIPE="$(realpath "$0")"
 [[ -n "${RDCB_KEYFILE:-}" ]] && RDCB_KEYFILE="$(realpath "$RDCB_KEYFILE")"
 ABI=arm64-v8a
 RUST_TARGET=aarch64-linux-android
@@ -82,7 +83,23 @@ done
 
 step rust
 if ! command -v rustup >/dev/null; then
-  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+  # Pinned rustup-init checked against its SHA256 instead of piping the
+  # installer script from the internet into a shell.
+  RUSTUP_VERSION=1.29.3
+  case "$(uname -m)" in
+    x86_64) RUSTUP_TARGET=x86_64-unknown-linux-gnu
+            RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;;
+    aarch64) RUSTUP_TARGET=aarch64-unknown-linux-gnu
+             RUSTUP_SHA256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;;
+    *) echo "no pinned rustup-init for $(uname -m)" >&2; exit 1 ;;
+  esac
+  tmp="$(mktemp -d)"
+  curl -fsSL -o "$tmp/rustup-init" \
+    "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$RUSTUP_TARGET/rustup-init"
+  echo "$RUSTUP_SHA256  $tmp/rustup-init" | sha256sum -c -
+  chmod 755 "$tmp/rustup-init"
+  "$tmp/rustup-init" -y --profile minimal --default-toolchain none
+  rm -rf "$tmp"
 fi
 rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt -t "$RUST_TARGET"
 export RUSTUP_TOOLCHAIN="$RUST_VERSION"
@@ -93,6 +110,7 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 if [[ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
   tmp="$(mktemp -d)"
   wget -q -O "$tmp/tools.zip" https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+  echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $tmp/tools.zip" | sha256sum -c -
   unzip -q "$tmp/tools.zip" -d "$tmp"
   mkdir -p "$ANDROID_HOME/cmdline-tools"
   rm -rf "$ANDROID_HOME/cmdline-tools/latest"
@@ -105,20 +123,37 @@ yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install platform-tools >/dev/null
 export ANDROID_NDK_HOME="$RDCB_WORK/android-ndk-$NDK_VERSION"
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+sdk_repo_sha1() { # sdk_repo_sha1 <archive>: SHA-1 from Google's SDK repository manifest
+  curl -fsSL https://dl.google.com/android/repository/repository2-3.xml |
+    python3 -I -c 'import sys, xml.etree.ElementTree as ET
+u = sys.argv[1]
+print(next(a.findtext("complete/checksum") for a in ET.parse(sys.stdin).iter("archive")
+           if a.findtext("complete/url") == u))' "$1"
+}
 if [[ ! -d "$ANDROID_NDK_HOME/toolchains" ]]; then
   tmp="$(mktemp -d)"
   wget -q -O "$tmp/ndk.zip" "https://dl.google.com/android/repository/android-ndk-$NDK_VERSION-linux.zip"
+  echo "$(sdk_repo_sha1 "android-ndk-$NDK_VERSION-linux.zip")  $tmp/ndk.zip" | sha1sum -c -
   unzip -q "$tmp/ndk.zip" -d "$tmp"
   rm -rf "$ANDROID_NDK_HOME"
   mv "$tmp/android-ndk-$NDK_VERSION" "$ANDROID_NDK_HOME"
   rm -rf "$tmp"
 fi
 
+flutter_sha256() { # flutter_sha256 <os> <archive>: SHA256 from Flutter's release index
+  curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/releases_$1.json" |
+    python3 -I -c 'import json, sys
+a = sys.argv[1]
+print(next(r["sha256"] for r in json.load(sys.stdin)["releases"] if r["archive"] == a))' "$2"
+}
+
 install_flutter() { # install_flutter <version> -> prints SDK path
   local dir="$RDCB_WORK/flutter-$1"
   if [[ ! -x "$dir/bin/flutter" ]]; then
     local tmp="$RDCB_WORK/flutter-$1.tar.xz"
-    wget -q -O "$tmp" "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_$1-stable.tar.xz"
+    local archive="stable/linux/flutter_linux_$1-stable.tar.xz"
+    wget -q -O "$tmp" "https://storage.googleapis.com/flutter_infra_release/releases/$archive"
+    echo "$(flutter_sha256 linux "$archive")  $tmp" | sha256sum -c - >&2
     rm -rf "$dir.tmp" && mkdir -p "$dir.tmp"
     tar -xf "$tmp" -C "$dir.tmp" && mv "$dir.tmp/flutter" "$dir" && rm -rf "$dir.tmp" "$tmp"
     git config --global --add safe.directory "$dir"
@@ -209,7 +244,7 @@ STAGE="$(mktemp -d)"
   git -C "$SRC" diff
   git -C "$SRC" submodule foreach --recursive --quiet 'git diff --src-prefix="a/$displaypath/" --dst-prefix="b/$displaypath/"'
 } > "$STAGE/patches.diff"
-cp "$0" "$STAGE/build-recipe.sh"
+cp "$RECIPE" "$STAGE/build-recipe.sh"
 git -C "$SRC" ls-files --recurse-submodules -z |
   tar -C "$SRC" --null -T - --transform "s|^|$SRCNAME/|" -cf "$STAGE/tree.tar"
 tar -C "$STAGE" --transform "s|^|$SRCNAME/|" -rf "$STAGE/tree.tar" SOURCE-INFO.txt patches.diff build-recipe.sh

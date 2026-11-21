@@ -37,6 +37,8 @@ const INSTALL_DART: &str = "flutter/lib/desktop/pages/install_page.dart";
 const MOBILE_SETTINGS_DART: &str = "flutter/lib/mobile/pages/settings_page.dart";
 const MACOS_XCCONFIG: &str = "flutter/macos/Runner/Configs/AppInfo.xcconfig";
 const BUILD_PY: &str = "build.py";
+const MACOS_PBXPROJ: &str = "flutter/macos/Runner.xcodeproj/project.pbxproj";
+const MACOS_INFO_PLIST: &str = "flutter/macos/Runner/Info.plist";
 const ANDROID_GRADLE: &str = "flutter/android/app/build.gradle";
 const ANDROID_MANIFEST: &str = "flutter/android/app/src/main/AndroidManifest.xml";
 
@@ -272,6 +274,17 @@ fn brand_ops(p: &ClientProfile) -> Vec<PatchOp> {
     ops.push(op(MACOS_XCCONFIG, "PRODUCT_BUNDLE_IDENTIFIER = com.carriez.flutterHbb",
         format!("PRODUCT_BUNDLE_IDENTIFIER = {}", p.effective_app_id())));
     ops.push(op(MACOS_XCCONFIG, "All rights reserved.", format!("All rights reserved. {}.", xc(&notice))));
+    // The Runner target sets its bundle ID again in the project file, which
+    // wins over the .xcconfig. RustDesk derives its launch agent names from
+    // the running bundle ID, so a custom ID is supported.
+    let mut o = op(MACOS_PBXPROJ, "PRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;",
+        format!("PRODUCT_BUNDLE_IDENTIFIER = {};", p.effective_app_id()));
+    o.all = true;
+    ops.push(o);
+    // URL scheme: the client expects "<lower-case name>://" (get_uri_prefix).
+    ops.push(op(MACOS_INFO_PLIST, "<string>com.carriez.rustdesk</string>",
+        format!("<string>{}</string>", escape_xml(&p.effective_app_id()))));
+    ops.push(op(MACOS_INFO_PLIST, "<string>rustdesk</string>", format!("<string>{pkg}</string>")));
     ops.push(op(BUILD_PY, "./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/",
         format!("./build/macos/Build/Products/Release/{app}.app/Contents/MacOS/")));
     // Android: own application ID (installs next to the official app) and
@@ -381,6 +394,15 @@ mod tests {
         std::fs::write(dir.join("src/lang/template.rs"), lang).unwrap();
         std::fs::write(dir.join("src/lang/en.rs"), lang.replace("(\"About RustDesk\", \"\"),\n", "")).unwrap();
         std::fs::write(dir.join("build.py"), "").unwrap();
+        std::fs::create_dir_all(dir.join("flutter/macos/Runner.xcodeproj")).unwrap();
+        std::fs::create_dir_all(dir.join("flutter/macos/Runner")).unwrap();
+        let ids = "\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;\n";
+        std::fs::write(dir.join(MACOS_PBXPROJ), ids.repeat(3)).unwrap();
+        std::fs::write(
+            dir.join(MACOS_INFO_PLIST),
+            "<key>CFBundleURLName</key>\n<string>com.carriez.rustdesk</string>\n<key>CFBundleURLSchemes</key>\n<array>\n<string>rustdesk</string>\n</array>\n",
+        )
+        .unwrap();
         std::fs::write(
             dir.join(HBB_CONFIG),
             format!("{UPSTREAM_SERVER}\n{UPSTREAM_RS_PUB_KEY}\n\n{UPSTREAM_RENDEZVOUS_PORT}\n{UPSTREAM_RELAY_PORT}\n"),
@@ -401,11 +423,11 @@ mod tests {
         let dir = fake_tree();
         let server_key = BuilderKey::generate().public_base64();
         let profile = ClientProfile {
-            app_name: "AcmeDesk".into(),
+            app_name: "TestDesk".into(),
             host: "rd.example.org:31116".into(),
             key: server_key.clone(),
             api: "https://rd.example.org/".into(),
-            company: "Acme (Ltd)".into(),
+            company: "Test (Ltd)".into(),
             ..Default::default()
         };
         let key = BuilderKey::generate();
@@ -415,10 +437,15 @@ mod tests {
         assert!(r.iter().all(|x| x.outcome != PatchOutcome::AlreadyApplied), "{r:?}");
         assert!(r.iter().any(|x| x.outcome == PatchOutcome::Skipped));
         let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-        assert!(toml.contains(r#"ProductName = "AcmeDesk""#));
-        assert!(toml.contains(r#"Copyright Purslane. All rights reserved. Modified by Acme (Ltd), 20"#), "{toml}");
+        assert!(toml.contains(r#"ProductName = "TestDesk""#));
+        assert!(toml.contains(r#"Copyright Purslane. All rights reserved. Modified by Test (Ltd), 20"#), "{toml}");
         let en = std::fs::read_to_string(dir.join("src/lang/en.rs")).unwrap();
-        assert!(en.contains(r#"("About RustDesk", "About AcmeDesk")"#));
+        assert!(en.contains(r#"("About RustDesk", "About TestDesk")"#));
+        let pbx = std::fs::read_to_string(dir.join(MACOS_PBXPROJ)).unwrap();
+        assert_eq!(pbx.matches("PRODUCT_BUNDLE_IDENTIFIER = com.testdesk.client;").count(), 3, "{pbx}");
+        let plist = std::fs::read_to_string(dir.join(MACOS_INFO_PLIST)).unwrap();
+        assert!(plist.contains("<string>com.testdesk.client</string>"));
+        assert!(plist.contains("<string>testdesk</string>") && !plist.contains("rustdesk"), "{plist}");
         let cfg = std::fs::read_to_string(dir.join(HBB_CONFIG)).unwrap();
         assert!(cfg.contains(r#"&["rd.example.org"]"#));
         assert!(cfg.contains("RENDEZVOUS_PORT: i32 = 31116;"));
@@ -440,7 +467,7 @@ mod tests {
     fn one_time_key_without_builder_key() {
         let dir = fake_tree();
         let profile = ClientProfile {
-            app_name: "AcmeDesk".into(),
+            app_name: "TestDesk".into(),
             host: "h".into(),
             ..Default::default()
         };
@@ -464,15 +491,15 @@ mod tests {
         )
         .unwrap();
         let profile = ClientProfile {
-            app_name: "AcmeDesk".into(),
+            app_name: "TestDesk".into(),
             host: "h".into(),
-            homepage: "https://acme.example/$x".into(),
+            homepage: "https://testdesk.example/$x".into(),
             ..Default::default()
         };
         let key = BuilderKey::generate();
         patch_source(&dir, &PatchPlan { profile: &profile, builder_key: Some(&key) }).unwrap();
         let t = std::fs::read_to_string(dir.join(INSTALL_DART)).unwrap();
-        assert_eq!(t, r"a('https://acme.example/\$x'); b('https://acme.example/\$x');");
+        assert_eq!(t, r"a('https://testdesk.example/\$x'); b('https://testdesk.example/\$x');");
         std::fs::remove_dir_all(dir).ok();
     }
 
