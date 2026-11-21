@@ -315,6 +315,11 @@ fn run_local(
     Ok((r.success, r.artifacts))
 }
 
+/// True for the macOS recipe (runs as a normal user, needs Mach-O tools).
+fn is_macos_recipe(recipe: &Path) -> bool {
+    recipe.file_name().is_some_and(|n| n == "build-dmg.sh")
+}
+
 /// Shell dialect of the build host, chosen by the recipe type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RemoteShell {
@@ -345,7 +350,7 @@ impl RemoteShell {
     /// (Homebrew refuses root), so their default is `rdcb` in the home.
     fn work_dir(self, configured: &str, recipe: &Path) -> String {
         let default = configured == default_remote_dir();
-        let macos = recipe.file_name().is_some_and(|n| n == "build-dmg.sh");
+        let macos = is_macos_recipe(recipe);
         match self {
             RemoteShell::PowerShell if default => "C:/rdcb".into(),
             RemoteShell::Posix if default && macos => "rdcb".into(),
@@ -353,9 +358,9 @@ impl RemoteShell {
         }
     }
 
-    /// True when `binary` is an executable for this kind of build host,
-    /// judged by its file header (PE for Windows; ELF or Mach-O otherwise).
-    fn can_run(self, binary: &Path) -> bool {
+    /// True when `binary` is an executable for the build host, judged by its
+    /// file header: PE for Windows, Mach-O for macOS recipes, ELF otherwise.
+    fn can_run(self, binary: &Path, recipe: &Path) -> bool {
         let mut head = [0u8; 4];
         let ok = std::fs::File::open(binary)
             .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
@@ -366,7 +371,8 @@ impl RemoteShell {
             && matches!(u32::from_be_bytes(head), 0xfeed_facf | 0xcffa_edfe | 0xcafe_babe);
         match self {
             RemoteShell::PowerShell => pe,
-            RemoteShell::Posix => elf || macho,
+            RemoteShell::Posix if is_macos_recipe(recipe) => macho,
+            RemoteShell::Posix => elf,
         }
     }
 
@@ -589,7 +595,7 @@ fn run_ssh(
         RemoteShell::Posix => "rdcb",
     };
     let upload_rdcb = req.rdcb_bin.is_none()
-        && req.local_rdcb.as_ref().is_some_and(|p| p.is_file() && shell.can_run(p));
+        && req.local_rdcb.as_ref().is_some_and(|p| p.is_file() && shell.can_run(p, &req.recipe));
     if upload_rdcb {
         let src = req.local_rdcb.as_ref().expect("checked");
         std::fs::copy(src, local_job.join(rdcb_name))?;
@@ -772,11 +778,17 @@ mod tests {
         std::fs::write(&pe, b"MZ\x90\x00rest").unwrap();
         let elf = dir.join("a");
         std::fs::write(&elf, b"\x7fELF\x02rest").unwrap();
-        assert!(RemoteShell::PowerShell.can_run(&pe));
-        assert!(!RemoteShell::Posix.can_run(&pe));
-        assert!(RemoteShell::Posix.can_run(&elf));
-        assert!(!RemoteShell::PowerShell.can_run(&elf));
-        assert!(!RemoteShell::Posix.can_run(&dir.join("missing")));
+        let macho = dir.join("m");
+        std::fs::write(&macho, b"\xcf\xfa\xed\xferest").unwrap();
+        let (ps1, deb, dmg) = (Path::new("x.ps1"), Path::new("build-deb.sh"), Path::new("build-dmg.sh"));
+        assert!(RemoteShell::PowerShell.can_run(&pe, ps1));
+        assert!(!RemoteShell::Posix.can_run(&pe, deb));
+        assert!(RemoteShell::Posix.can_run(&elf, deb));
+        assert!(!RemoteShell::Posix.can_run(&elf, dmg));
+        assert!(RemoteShell::Posix.can_run(&macho, dmg));
+        assert!(!RemoteShell::Posix.can_run(&macho, deb));
+        assert!(!RemoteShell::PowerShell.can_run(&elf, ps1));
+        assert!(!RemoteShell::Posix.can_run(&dir.join("missing"), deb));
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -8,9 +8,14 @@
 # (.github/workflows/bridge.yml, flutter-build.yml); tool versions are read
 # from the workflows of the checked-out RustDesk tag.
 #
-# Runs as a normal user (Homebrew refuses root) on macOS with Xcode and
-# Homebrew installed. Written for the system bash 3.2 and BSD tools.
-# Environment as for build-deb.sh; RDCB_WORK defaults to ~/rdcb.
+# Runs as a normal user on macOS with Xcode installed. Homebrew is only
+# needed on Apple Silicon (gnu-sed for upstream's Flutter 3.44 patches);
+# NASM is downloaded pinned as in the upstream workflow, pkgconf is built from
+# pinned source, cmake and ninja come from vcpkg, CocoaPods runs on a Ruby
+# from conda-forge. Written for the system bash 3.2 and BSD tools.
+# Environment as for build-deb.sh; RDCB_WORK defaults to ~/rdcb. Without
+# RDCB_BIN the rdcb CLI is taken from PATH or $RDCB_WORK/tools/bin, or built
+# from RDCB_BUILDER_REPO.
 #
 # The app is signed ad hoc, not with an Apple Developer ID, so Gatekeeper
 # asks the user to confirm the first start (right-click > Open).
@@ -21,7 +26,7 @@ trap 'echo "recipe failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 : "${RDCB_PROFILE:?RDCB_PROFILE is required}"
 RDCB_WORK="${RDCB_WORK:-$HOME/rdcb}"
 RDCB_OUT="${RDCB_OUT:-$RDCB_WORK/out}"
-RDCB_BIN="${RDCB_BIN:-rdcb}"
+RDCB_BIN="${RDCB_BIN:-}"
 RDCB_REPO="${RDCB_REPO:-https://github.com/rustdesk/rustdesk.git}"
 abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename "$1")"); }
 mkdir -p "$RDCB_WORK" "$RDCB_OUT"
@@ -52,17 +57,80 @@ if ! xcodebuild -version >/dev/null 2>&1; then
   exit 1
 fi
 if [[ -x /opt/homebrew/bin/brew ]]; then eval "$(/opt/homebrew/bin/brew shellenv)"; fi
-if [[ -x /usr/local/bin/brew ]]; then eval "$(/usr/local/bin/brew shellenv)"; fi
-command -v brew >/dev/null || { echo "Homebrew is required (https://brew.sh)" >&2; exit 1; }
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
-for f in llvm create-dmg pkg-config nasm jq cmake ninja; do
-  brew list --formula "$f" >/dev/null 2>&1 || brew install -q "$f"
-done
-export PATH="$HOME/.cargo/bin:$PATH"
+TOOLS="$RDCB_WORK/tools"
+mkdir -p "$TOOLS/bin"
+export PATH="$TOOLS/bin:$HOME/.cargo/bin:$PATH"
+NASM_VERSION=2.16.03
+NASM_SHA256=0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75
+if [[ ! -x "$TOOLS/bin/nasm" ]]; then
+  curl -fsSL -o "$TOOLS/nasm.zip" \
+    "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/macosx/nasm-$NASM_VERSION-macosx.zip"
+  echo "$NASM_SHA256  $TOOLS/nasm.zip" | shasum -a 256 -c -
+  unzip -q -o -j "$TOOLS/nasm.zip" "nasm-$NASM_VERSION/nasm" -d "$TOOLS/bin"
+  rm -f "$TOOLS/nasm.zip"
+fi
+# vcpkg needs pkg-config to fix up .pc files; built from the pinned source.
+PKGCONF_VERSION=3.0.3
+PKGCONF_SHA256=f9c5c8bd4185ea140c01fae0c6cae4e4ca2f315c6102d3d47d6d624de8fe382b
+if ! command -v pkg-config >/dev/null; then
+  PKGCONF_SRC="$TOOLS/pkgconf-$PKGCONF_VERSION"
+  curl -fsSL -o "$PKGCONF_SRC.tar.gz" \
+    "https://distfiles.ariadne.space/pkgconf/pkgconf-$PKGCONF_VERSION.tar.gz"
+  echo "$PKGCONF_SHA256  $PKGCONF_SRC.tar.gz" | shasum -a 256 -c -
+  rm -rf "$PKGCONF_SRC" && tar -xzf "$PKGCONF_SRC.tar.gz" -C "$TOOLS"
+  (cd "$PKGCONF_SRC" && ./configure -q --prefix="$TOOLS" && make -s -j"$(sysctl -n hw.ncpu)" && make -s install)
+  ln -sf pkgconf "$TOOLS/bin/pkg-config"
+  rm -rf "$PKGCONF_SRC" "$PKGCONF_SRC.tar.gz"
+fi
+# CocoaPods for the Flutter plugins (preinstalled on upstream's CI runners):
+# Ruby from conda-forge through a pinned micromamba, then the pinned gem.
+MICROMAMBA_VERSION=2.10.0-0
+COCOAPODS_VERSION=1.16.2
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+  *UTF-8*|*utf-8*|*UTF8*|*utf8*) ;;
+  *) export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 ;;
+esac
+if ! command -v pod >/dev/null; then
+  if [[ "$ARCH" == aarch64 ]]; then
+    MM_ARCH=osx-arm64; MM_SHA256=c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01
+  else
+    MM_ARCH=osx-64; MM_SHA256=8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172
+  fi
+  curl -fsSL -o "$TOOLS/micromamba" \
+    "https://github.com/mamba-org/micromamba-releases/releases/download/$MICROMAMBA_VERSION/micromamba-$MM_ARCH"
+  echo "$MM_SHA256  $TOOLS/micromamba" | shasum -a 256 -c -
+  chmod 755 "$TOOLS/micromamba"
+  rm -rf "$TOOLS/ruby" "$TOOLS/mamba"
+  "$TOOLS/micromamba" create -q -y -r "$TOOLS/mamba" -p "$TOOLS/ruby" \
+    -c conda-forge --override-channels ruby=3.4
+  rm -rf "$TOOLS/mamba"
+  # Native gem extensions call conda's compiler names; send them to Xcode's clang.
+  for pair in CC:clang CXX:clang++; do
+    name="$("$TOOLS/ruby/bin/ruby" -e "print RbConfig::CONFIG['${pair%%:*}'].split.first")"
+    if [[ -n "$name" && "$name" != */* ]] && ! command -v "$name" >/dev/null; then
+      printf '#!/bin/sh\nexec /usr/bin/%s "$@"\n' "${pair#*:}" > "$TOOLS/bin/$name"
+      chmod 755 "$TOOLS/bin/$name"
+    fi
+  done
+  "$TOOLS/ruby/bin/gem" install --no-document cocoapods -v "$COCOAPODS_VERSION"
+  # Plain ruby does not see conda's gem directory without activation.
+  GEMS="$("$TOOLS/ruby/bin/gem" env gemdir)"
+  printf '#!/bin/sh\nexport GEM_HOME="%s" GEM_PATH="%s"\nexec "%s" "%s" "$@"\n' \
+    "$GEMS" "$GEMS" "$TOOLS/ruby/bin/ruby" "$GEMS/bin/pod" > "$TOOLS/bin/pod"
+  chmod 755 "$TOOLS/bin/pod"
+fi
+pod --version
+jsonget() { # jsonget <file|-> <key>: trimmed string value of a top-level key
+  python3 -I -c 'import json,sys
+f = sys.stdin if sys.argv[1] == "-" else open(sys.argv[1], encoding="utf-8")
+v = json.load(f).get(sys.argv[2])
+print(v.strip() if isinstance(v, str) else "")' "$1" "$2"
+}
 
 step source
 if [[ -z "${RDCB_TAG:-}" ]]; then
-  RDCB_TAG="$(curl -fsSL https://api.github.com/repos/rustdesk/rustdesk/releases/latest | jq -r .tag_name)"
+  RDCB_TAG="$(curl -fsSL https://api.github.com/repos/rustdesk/rustdesk/releases/latest | jsonget - tag_name)"
 fi
 echo "RustDesk version: $RDCB_TAG"
 SRC="$RDCB_WORK/src-$RDCB_TAG"
@@ -112,6 +180,21 @@ install_flutter() { # install_flutter <version> -> prints SDK path
   echo "$dir"
 }
 
+# The rdcb CLI for this Mac: given, in PATH, cached, or built from the
+# builder repository (RDCB_BUILDER_REPO) with a current toolchain.
+if [[ -z "$RDCB_BIN" ]]; then
+  if command -v rdcb >/dev/null; then
+    RDCB_BIN="$(command -v rdcb)"
+  elif [[ -x "$TOOLS/bin/rdcb" ]]; then
+    RDCB_BIN="$TOOLS/bin/rdcb"
+  else
+    [[ -n "${RDCB_BUILDER_REPO:-}" ]] || { echo "rdcb not found: set RDCB_BIN or RDCB_BUILDER_REPO" >&2; exit 1; }
+    rustup toolchain install stable --profile minimal
+    cargo +stable install --locked --git "$RDCB_BUILDER_REPO" rdcb-cli --root "$TOOLS"
+    RDCB_BIN="$TOOLS/bin/rdcb"
+  fi
+fi
+
 step vcpkg
 export VCPKG_ROOT="$RDCB_WORK/vcpkg"
 if [[ ! -d "$VCPKG_ROOT/.git" ]]; then
@@ -122,6 +205,9 @@ if [[ "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" != "$VCPKG_COMMIT_ID" ]]; then
   git -C "$VCPKG_ROOT" checkout -q "$VCPKG_COMMIT_ID"
   "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 fi
+for t in cmake ninja; do
+  command -v "$t" >/dev/null || ln -sf "$("$VCPKG_ROOT/vcpkg" fetch "$t" | tail -n1)" "$TOOLS/bin/$t"
+done
 "$VCPKG_ROOT/vcpkg" install --x-install-root="$VCPKG_ROOT/installed"
 
 step patch
@@ -137,7 +223,14 @@ if [[ "$BRIDGE_FLUTTER_VERSION" == "3.22.3" ]]; then
   perl -pi -e 's/extended_text: 14\.0\.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
 fi
 (cd flutter && PATH="$FLUTTER_BRIDGE/bin:$PATH" flutter pub get)
-PATH="$FLUTTER_BRIDGE/bin:$PATH" flutter_rust_bridge_codegen \
+# ffigen needs libclang: Xcode's toolchain or the Command Line Tools have it.
+DEV_DIR="$(xcode-select -p)"
+LLVM_DIR=
+for d in "$DEV_DIR/Toolchains/XcodeDefault.xctoolchain/usr" "$DEV_DIR/usr"; do
+  if [[ -f "$d/lib/libclang.dylib" ]]; then LLVM_DIR="$d"; break; fi
+done
+[[ -n "$LLVM_DIR" ]] || { echo "libclang.dylib not found below $DEV_DIR" >&2; exit 1; }
+PATH="$FLUTTER_BRIDGE/bin:$PATH" flutter_rust_bridge_codegen --llvm-path "$LLVM_DIR" \
   --rust-input ./src/flutter_ffi.rs \
   --dart-output ./flutter/lib/generated_bridge.dart \
   --c-output ./flutter/macos/Runner/bridge_generated.h
@@ -155,6 +248,7 @@ fi
 perl -pi -e 's|(?<!//)_setFramesEnabledState\(false\);|//_setFramesEnabledState(false);|' \
   "$FLUTTER/packages/flutter/lib/src/scheduler/binding.dart"
 if [[ "$ARCH" == aarch64 && -f .github/patches/apply_flutter_3.44_source_patches.sh ]]; then
+  command -v brew >/dev/null || { echo "Homebrew is required on Apple Silicon (https://brew.sh)" >&2; exit 1; }
   brew list --formula gnu-sed >/dev/null 2>&1 || brew install -q gnu-sed
   PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
   PATH="$FLUTTER/bin:$PATH" flutter config --no-enable-swift-package-manager
@@ -163,11 +257,20 @@ fi
 step cargo
 export PATH="$FLUTTER/bin:$PATH"
 FEATURES="--flutter --hwcodec --unix-file-copy-paste"
-[[ "$ARCH" == aarch64 ]] && FEATURES="$FEATURES --screencapturekit"
+if [[ "$ARCH" == aarch64 ]]; then
+  FEATURES="$FEATURES --screencapturekit"
+  # As upstream: Flutter 3.44 needs a newer minimum macOS on Apple Silicon.
+  MIN_MACOS_VERSION=12.3
+  perl -pi -e "s/MACOSX_DEPLOYMENT_TARGET=[0-9]+\.[0-9]+/MACOSX_DEPLOYMENT_TARGET=$MIN_MACOS_VERSION/" build.py
+  perl -pi -e "s/platform :osx, '.*'/platform :osx, '$MIN_MACOS_VERSION'/" flutter/macos/Podfile
+  perl -pi -e "s/osx_minimum_system_version = \"[0-9]+\.[0-9]+\"/osx_minimum_system_version = \"$MIN_MACOS_VERSION\"/" Cargo.toml
+  perl -pi -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]+\.[0-9]+;/MACOSX_DEPLOYMENT_TARGET = $MIN_MACOS_VERSION;/" flutter/macos/Runner.xcodeproj/project.pbxproj
+  export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS_VERSION"
+fi
 python3 ./build.py $FEATURES
 
 step package
-APP="$(jq -r '(."app-name" // "") | gsub("^\\s+|\\s+$"; "")' "$RDCB_PROFILE")"
+APP="$(jsonget "$RDCB_PROFILE" app-name)"
 if [[ -n "$APP" && "$APP" != "RustDesk" ]]; then
   PKG="$(printf '%s' "$APP" | tr '[:upper:]' '[:lower:]')"
 else
@@ -179,9 +282,13 @@ BUNDLE="flutter/build/macos/Build/Products/Release/$APP.app"
 codesign --force --deep --sign - "$BUNDLE"
 DMG="$RDCB_OUT/${PKG}_${RDCB_TAG}_${ARCH}.dmg"
 rm -f "$DMG"
-create-dmg --volname "$APP Installer" --window-pos 200 120 --window-size 800 400 \
-  --icon-size 100 --icon "$APP.app" 200 190 --hide-extension "$APP.app" \
-  --app-drop-link 600 185 "$DMG" "$BUNDLE"
+DMGSTAGE="$(mktemp -d)"
+chmod 755 "$DMGSTAGE"
+ditto "$BUNDLE" "$DMGSTAGE/$APP.app"
+ln -s /Applications "$DMGSTAGE/Applications"
+hdiutil create -quiet -ov -volname "$APP Installer" -fs HFS+ -format UDZO \
+  -srcfolder "$DMGSTAGE" "$DMG"
+rm -rf "$DMGSTAGE"
 echo "RDCB-ARTIFACT $DMG"
 
 step source_archive

@@ -117,7 +117,7 @@ Arbeitsverzeichnis (Standard `/opt/rdcb`).
 | Linux `.deb` (x86_64, Flutter-Oberfläche) | `builders/linux/build-deb.sh` | Ubuntu 22.04/24.04, root, ~40 GB Platte, 16 GB RAM empfohlen |
 | Windows-Installer `.exe` und `.msi` (x64, Flutter-Oberfläche) | `builders/windows/build-exe.ps1` | Windows 10/11 x64, Administrator, ~60 GB Platte; installiert Visual Studio Build Tools, LLVM, Rust, Python und Git per winget |
 | Android `.apk` (arm64, Flutter-Oberfläche) | `builders/android/build-apk.sh` | derselbe Linux-Build-Host wie für `.deb`, ~25 GB mehr Platte; lädt Android-SDK, -NDK und JDK |
-| macOS `.dmg` (Architektur des Build-Hosts, Flutter-Oberfläche) | `builders/macos/build-dmg.sh` | macOS mit Xcode und Homebrew, normaler Benutzer, ~60 GB Platte; die App wird ad hoc signiert (ohne Developer ID) |
+| macOS `.dmg` (Architektur des Build-Hosts, Flutter-Oberfläche) | `builders/macos/build-dmg.sh` | macOS mit Xcode (Homebrew nur auf Apple Silicon), normaler Benutzer, ~60 GB Platte; die App wird ad hoc signiert (ohne Developer ID) |
 
 Das Ziel wählst du mit `--target linux|windows|android|macos` (CLI) oder in
 der App. Die Windows-Pakete enthalten die optionalen Upstream-Treiber für
