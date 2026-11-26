@@ -711,6 +711,13 @@ fn run_ssh(
         let mut down = ssh_base("scp", port, identity);
         down.arg("-q").arg(format!("{dest}:{remote}")).arg(&dst);
         run_checked(down)?;
+        // scp keeps the remote mode; Windows reports odd modes derived from
+        // its ACLs. Packages are not secret, so use a plain file mode.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o644))?;
+        }
         local.push(dst);
     }
     // Packages are large; the cache in the work directory stays, the job goes.
