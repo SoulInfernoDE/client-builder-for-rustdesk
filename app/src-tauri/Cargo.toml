@@ -1,7 +1,7 @@
 [package]
 name = "rdcb-app"
 description = "Desktop app of Client Builder for RustDesk-based Apps"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 

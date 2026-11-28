@@ -67,10 +67,11 @@ statt einen Client zu erzeugen, der seine Konfiguration stillschweigend ignorier
 
 ## Download
 
-Installationspakete der Desktop-App (Linux `.deb` und `.AppImage`, Windows
-`.msi` und Setup-`.exe`) und das Kommandozeilenprogramm `rdcb` hängen an den
-Releases dieses Repositorys. Die Desktop-App enthält das
-Kommandozeilenprogramm.
+Installationspakete der Desktop-App (Linux `.deb`, `.rpm` und `.AppImage`,
+Windows `.msi` und Setup-`.exe`, macOS `.dmg` für Intel-Macs) und das
+Kommandozeilenprogramm `rdcb` hängen an den Releases dieses Repositorys. Die
+Desktop-App enthält das Kommandozeilenprogramm. Die macOS-App ist ad hoc
+signiert: beim ersten Mal per Rechtsklick > Öffnen starten.
 
 ## Schnellstart (Kommandozeile)
 

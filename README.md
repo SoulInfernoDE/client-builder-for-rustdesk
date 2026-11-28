@@ -61,9 +61,11 @@ producing a client that silently ignores its configuration.
 
 ## Download
 
-Installers of the desktop app (Linux `.deb` and `.AppImage`, Windows `.msi`
-and setup `.exe`) and the `rdcb` command line tool are attached to the
-releases of this repository. The desktop app contains the command line tool.
+Installers of the desktop app (Linux `.deb`, `.rpm` and `.AppImage`, Windows
+`.msi` and setup `.exe`, macOS `.dmg` for Intel Macs) and the `rdcb` command
+line tool are attached to the releases of this repository. The desktop app
+contains the command line tool. The macOS app is signed ad hoc: open it the
+first time with right-click > Open.
 
 ## Quick start (command line)
 
