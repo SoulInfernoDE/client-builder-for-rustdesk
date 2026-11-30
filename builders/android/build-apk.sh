@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 SoulInfernoDE
-# Builds a customised RustDesk for Android (arm64-v8a APK, Flutter UI).
+# Builds a customised RustDesk for Android (Flutter UI): one APK per ABI,
+# by default arm64-v8a, armeabi-v7a and x86_64 (RDCB_ANDROID_ABIS limits the
+# list, e.g. "arm64-v8a").
 #
 # Mirrors the upstream CI jobs "generate-bridge" and "build-rustdesk-android"
 # (.github/workflows/bridge.yml, flutter-build.yml); tool versions are read
@@ -26,8 +28,22 @@ RDCB_REPO="${RDCB_REPO:-https://github.com/rustdesk/rustdesk.git}"
 RDCB_PROFILE="$(realpath "$RDCB_PROFILE")"
 RECIPE="$(realpath "$0")"
 [[ -n "${RDCB_KEYFILE:-}" ]] && RDCB_KEYFILE="$(realpath "$RDCB_KEYFILE")"
-ABI=arm64-v8a
-RUST_TARGET=aarch64-linux-android
+RDCB_ANDROID_ABIS="${RDCB_ANDROID_ABIS:-arm64-v8a armeabi-v7a x86_64}"
+
+abi_info() { # abi_info <abi>: rust target, libc++ dir, flutter platform, file suffix
+  case "$1" in
+    arm64-v8a) echo "aarch64-linux-android aarch64-linux-android android-arm64 arm64" ;;
+    armeabi-v7a) echo "armv7-linux-androideabi arm-linux-androideabi android-arm armv7" ;;
+    x86_64) echo "x86_64-linux-android x86_64-linux-android android-x64 x86_64" ;;
+    *) echo "unsupported Android ABI: $1" >&2; return 1 ;;
+  esac
+}
+RUST_TARGETS=()
+for abi in $RDCB_ANDROID_ABIS; do
+  abi_info "$abi" >/dev/null || exit 1
+  read -r t _ _ _ <<< "$(abi_info "$abi")"
+  RUST_TARGETS+=(-t "$t")
+done
 
 step() { echo "RDCB-STEP $*"; }
 
@@ -101,7 +117,7 @@ if ! command -v rustup >/dev/null; then
   "$tmp/rustup-init" -y --profile minimal --default-toolchain none
   rm -rf "$tmp"
 fi
-rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt -t "$RUST_TARGET"
+rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt "${RUST_TARGETS[@]}"
 export RUSTUP_TOOLCHAIN="$RUST_VERSION"
 
 step android_sdk
@@ -172,7 +188,12 @@ if [[ "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" != "$VCPKG_COMMIT_ID" ]]; then
   git -C "$VCPKG_ROOT" checkout -q "$VCPKG_COMMIT_ID"
   "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 fi
-./flutter/build_android_deps.sh "$ABI"
+# vcpkg's manifest mode keeps only the triplet installed last, so the cargo
+# step installs each ABI's libraries again (from vcpkg's binary cache) right
+# before building that ABI. This pass compiles them once.
+for abi in $RDCB_ANDROID_ABIS; do
+  ./flutter/build_android_deps.sh "$abi"
+done
 
 step patch
 "$RDCB_BIN" patch --profile "$RDCB_PROFILE" --source "$SRC" ${RDCB_KEYFILE:+--key-file "$RDCB_KEYFILE"}
@@ -197,11 +218,16 @@ git checkout -q -- flutter/pubspec.yaml flutter/pubspec.lock 2>/dev/null || git 
 step cargo
 cargo install --list | grep -q "^cargo-ndk v$CARGO_NDK_VERSION:" ||
   cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
-./flutter/ndk_arm64.sh
-JNI="flutter/android/app/src/main/jniLibs/$ABI"
-mkdir -p "$JNI"
-cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI/"
-cp "target/$RUST_TARGET/release/liblibrustdesk.so" "$JNI/librustdesk.so"
+for abi in $RDCB_ANDROID_ABIS; do
+  read -r target _ _ _ <<< "$(abi_info "$abi")"
+  ./flutter/build_android_deps.sh "$abi"
+  case "$abi" in
+    arm64-v8a) ./flutter/ndk_arm64.sh ;;
+    armeabi-v7a) ./flutter/ndk_arm.sh ;;
+    x86_64) ./flutter/ndk_x64.sh ;;
+  esac
+  [[ -f "target/$target/release/liblibrustdesk.so" ]] || { echo "no library for $abi" >&2; exit 1; }
+done
 
 step flutter
 FLUTTER="$(install_flutter "$FLUTTER_VERSION")"
@@ -213,16 +239,29 @@ fi
 sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties
 # Sign with the host's debug key (see the header).
 sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/build.gradle
-(cd flutter && PATH="$FLUTTER/bin:$PATH" flutter build apk --release --target-platform android-arm64 --split-per-abi)
-
-step package
 APP="$(jq -r '(."app-name" // "") | gsub("^\\s+|\\s+$"; "")' "$RDCB_PROFILE")"
 if [[ -n "$APP" && "$APP" != "RustDesk" ]]; then PKG="${APP,,}"; else APP="RustDesk"; PKG="rustdesk"; fi
-apk="flutter/build/app/outputs/flutter-apk/app-$ABI-release.apk"
-[[ -f "$apk" ]] || { echo "flutter produced no $apk" >&2; exit 1; }
-out="$RDCB_OUT/${PKG}_${RDCB_TAG}_arm64.apk"
-cp "$apk" "$out"
-echo "RDCB-ARTIFACT $out"
+SYSROOT_LIB="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+# One APK per ABI as upstream: only that ABI's libraries in jniLibs.
+APKS=()
+for abi in $RDCB_ANDROID_ABIS; do
+  read -r target libcxx platform suffix <<< "$(abi_info "$abi")"
+  rm -rf flutter/android/app/src/main/jniLibs
+  JNI="flutter/android/app/src/main/jniLibs/$abi"
+  mkdir -p "$JNI"
+  cp "$SYSROOT_LIB/$libcxx/libc++_shared.so" "$JNI/"
+  cp "target/$target/release/liblibrustdesk.so" "$JNI/librustdesk.so"
+  (cd flutter && PATH="$FLUTTER/bin:$PATH" flutter build apk --release --target-platform "$platform" --split-per-abi)
+  apk="flutter/build/app/outputs/flutter-apk/app-$abi-release.apk"
+  [[ -f "$apk" ]] || { echo "flutter produced no $apk" >&2; exit 1; }
+  out="$RDCB_OUT/${PKG}_${RDCB_TAG}_${suffix}.apk"
+  cp "$apk" "$out"
+  APKS+=("$out")
+done
+rm -rf flutter/android/app/src/main/jniLibs
+
+step package
+for out in "${APKS[@]}"; do echo "RDCB-ARTIFACT $out"; done
 
 step source_archive
 # Corresponding source for the AGPL (sections 4-6), as in build-deb.sh.

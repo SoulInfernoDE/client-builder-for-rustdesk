@@ -158,7 +158,7 @@
   "msg.build_reconnect": "Verbindung zum Build-Host verloren; der Build läuft dort weiter. Verbinde neu (Versuch {attempt}) …",
   "step.msi": "MSI-Paket bauen",
   "step.android_sdk": "Android-SDK und -NDK vorbereiten",
-  "ui.out.build.target_android": "Android (APK, arm64)",
+  "ui.out.build.target_android": "Android (APKs für arm64, armv7, x86_64)",
   "step.drivers": "Treiber für virtuelle Bildschirme und Drucker hinzufügen",
   "step.portable": "Installationsprogramm verpacken",
   "ui.field.app_id": "Anwendungs-ID für Android und macOS (optional)",

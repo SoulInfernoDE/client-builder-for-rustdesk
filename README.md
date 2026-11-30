@@ -114,7 +114,7 @@ the work directory (default `/opt/rdcb`).
 | --- | --- | --- |
 | Linux `.deb` (x86_64, Flutter UI) | `builders/linux/build-deb.sh` | Ubuntu 22.04/24.04, root, ~40 GB disk, 16 GB RAM recommended |
 | Windows installer `.exe` and `.msi` (x64, Flutter UI) | `builders/windows/build-exe.ps1` | Windows 10/11 x64, administrator, ~60 GB disk; installs Visual Studio Build Tools, LLVM, Rust, Python and Git with winget |
-| Android `.apk` (arm64, Flutter UI) | `builders/android/build-apk.sh` | same Linux build host as for `.deb`, ~25 GB more disk; downloads Android SDK, NDK and JDK |
+| Android `.apk`, one per architecture: arm64, armv7, x86_64 (Flutter UI) | `builders/android/build-apk.sh` | same Linux build host as for `.deb`, ~35 GB more disk; downloads Android SDK, NDK and JDK; `RDCB_ANDROID_ABIS` (e.g. `arm64-v8a`) limits the architectures for local and CI builds |
 | macOS `.dmg` (architecture of the build host, Flutter UI) | `builders/macos/build-dmg.sh` | macOS with Xcode (Homebrew only on Apple Silicon), normal user, ~60 GB disk; the app is signed ad hoc (no Developer ID) |
 
 Choose the target with `--target linux|windows|android|macos` (CLI) or in the

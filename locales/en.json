@@ -158,7 +158,7 @@
   "msg.build_reconnect": "Connection to the build host lost; the build keeps running there. Reconnecting (attempt {attempt}) …",
   "step.msi": "building the MSI package",
   "step.android_sdk": "preparing the Android SDK and NDK",
-  "ui.out.build.target_android": "Android (APK, arm64)",
+  "ui.out.build.target_android": "Android (APKs for arm64, armv7, x86_64)",
   "step.drivers": "adding the virtual display and printer drivers",
   "step.portable": "packing the installer program",
   "ui.field.app_id": "Application ID for Android and macOS (optional)",
