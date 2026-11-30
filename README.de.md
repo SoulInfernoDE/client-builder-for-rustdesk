@@ -1,8 +1,8 @@
+<h1 align="center">Client Builder for RustDesk-based Apps</h1>
+
 <p align="center">
   <img src="app/src-tauri/icons/icon.png" width="128" alt="Logo von Client Builder for RustDesk-based Apps">
 </p>
-
-<h1 align="center">Client Builder for RustDesk-based Apps</h1>
 
 *[English version](README.md)*
 
